@@ -28,6 +28,8 @@ O assistente poderá utilizar estas consultas:
 | `listar_caixinhas` | Valores guardados e metas das caixinhas. |
 | `listar_metas` | Objetivos financeiros, valores-alvo e prazos. |
 | `listar_amortizacoes` | Amortizações registradas, por mês ou no período completo. |
+| `consultar_financiamento_apartamento` | Saldo devedor atual, valor da parcela, total de parcelas, parcelas pagas e restantes e total amortizado. |
+| `listar_parcelas_apartamento` | Histórico das parcelas pagas, quantidade paga e quantidade que ainda falta. Aceita filtro por mês. |
 
 ### Como informar o mês
 
