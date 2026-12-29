@@ -111,7 +111,8 @@ function addTool(server, name, description, schema, ownerId, handler) {
       }
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     } catch (error) {
-      return { isError: true, content: [{ type: 'text', text: 'Não foi possível consultar os dados financeiros: ' + error.message }] };
+      console.error('Falha ao executar ferramenta MCP:', error && error.message ? error.message : 'erro desconhecido');
+      return { isError: true, content: [{ type: 'text', text: 'Não foi possível consultar os dados financeiros. Tente novamente mais tarde.' }] };
     }
   });
 }
