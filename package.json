@@ -1,0 +1,14 @@
+{
+  "name": "nosso-caixa-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Servidor MCP remoto do Nosso Caixa, com OAuth 2.1 e acesso financeiro somente leitura.",
+  "dependencies": {
+    "@neondatabase/serverless": "^0.10.4",
+    "@modelcontextprotocol/sdk": "^1.25.2",
+    "zod": "^3.25.76"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
