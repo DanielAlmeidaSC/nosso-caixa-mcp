@@ -1,0 +1,234 @@
+// MCP remoto do Nosso Caixa — somente leitura, autenticado por OAuth.
+const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+const { z } = require('zod');
+const { db, init } = require('./_lib');
+const { hash, resourceUri } = require('./_oauth');
+
+const money = (v) => Number(v || 0);
+const currentMonth = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit'
+}).format(new Date());
+const monthSchema = z.string().regex(/^\d{4}-\d{2}$/, 'Use o formato AAAA-MM.');
+
+async function authorized(req) {
+  const header = req.headers.authorization || '';
+  const supplied = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!/^[A-Za-z0-9_-]{40,100}$/.test(supplied)) return null;
+  await init();
+  const rows = await db()`select t.user_id from mcp_oauth_access_tokens t
+    left join usuarios u on u.id=t.user_id
+    where t.token_hash=${hash(supplied)} and t.resource=${resourceUri()}
+      and t.scope='finance:read' and t.revoked_at is null and t.expires_at > now()
+      and (t.user_id='admin' or (u.id is not null and u.ativo=true))
+    limit 1`;
+  if (!rows.length) return null;
+  return rows[0].user_id === 'admin' ? 'casal' : 'u:' + rows[0].user_id;
+}
+
+async function loadData(ownerId) {
+  await init();
+  const rows = await db()`select dados, atualizado_em from estado where id = ${ownerId} limit 1`;
+  return rows.length ? { data: rows[0].dados || {}, updatedAt: rows[0].atualizado_em } : { data: {}, updatedAt: null };
+}
+
+function personName(data, pid) {
+  const person = (data.people || []).find((p) => p.id === pid);
+  return person ? person.name : 'Pessoa não identificada';
+}
+function incomeList(data) {
+  return (data.incomes || []).map((item) => ({
+    pessoa: personName(data, item.pid),
+    descricao: item.desc || '',
+    valor_mensal: money(item.val)
+  }));
+}
+function billsFor(data, month) {
+  return (data.contas || []).filter((item) => item.rec ? item.ym <= month : item.ym === month)
+    .map((item) => ({
+      nome: item.name || '',
+      categoria: item.cat || 'Sem categoria',
+      valor: money(item.val),
+      vencimento_dia: money(item.day),
+      recorrente: Boolean(item.rec),
+      pago: Boolean(item.paid && item.paid[month])
+    }));
+}
+function cardBills(data, month) {
+  return (data.card || []).filter((item) => item.ym === month).map((item) => {
+    const card = (data.cartoes || []).find((c) => c.id === item.cid);
+    return { cartao: card ? card.name : 'Cartão não identificado', mes: item.ym, valor: money(item.val) };
+  });
+}
+function sum(list, key) {
+  return list.reduce((total, item) => total + money(item[key]), 0);
+}
+function monthSummary(data, month) {
+  const incomes = incomeList(data);
+  const bills = billsFor(data, month);
+  const cards = cardBills(data, month);
+  const payments = (data.pays || []).filter((x) => x.ym === month);
+  const amortizations = (data.amorts || []).filter((x) => x.ym === month);
+  const income = sum(incomes, 'valor_mensal');
+  const billsTotal = sum(bills, 'valor');
+  const cardsTotal = sum(cards, 'valor');
+  const paymentsTotal = sum(payments, 'val');
+  const amortizationsTotal = sum(amortizations, 'val');
+  return {
+    mes: month,
+    renda_mensal: income,
+    contas: billsTotal,
+    faturas_cartao: cardsTotal,
+    parcelas_apartamento: paymentsTotal,
+    amortizacoes: amortizationsTotal,
+    despesas_e_compromissos: billsTotal + cardsTotal + paymentsTotal + amortizationsTotal,
+    saldo_estimado: income - billsTotal - cardsTotal - paymentsTotal - amortizationsTotal,
+    atualizado_em: null
+  };
+}
+
+function addTool(server, name, description, schema, ownerId, handler) {
+  server.registerTool(name, {
+    description,
+    inputSchema: schema,
+    annotations: { readOnlyHint: true },
+    _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['finance:read'] }] }
+  }, async (args) => {
+    if (!ownerId) {
+      let challenge = 'Bearer error="invalid_token", error_description="Entre no Nosso Caixa para autorizar o acesso.", scope="finance:read"';
+      try { challenge = 'Bearer resource_metadata="' + require('./_oauth').baseUrl() + '/.well-known/oauth-protected-resource", error="invalid_token", error_description="Entre no Nosso Caixa para autorizar o acesso.", scope="finance:read"'; } catch (e) {}
+      return {
+        isError: true,
+        content: [{ type: 'text', text: 'Autorização necessária. Conecte sua conta do Nosso Caixa para consultar seus dados.' }],
+        _meta: { 'mcp/www_authenticate': [challenge] }
+      };
+    }
+    try {
+      const { data, updatedAt } = await loadData(ownerId);
+      const result = await handler(data, args);
+      if (result && typeof result === 'object' && !Array.isArray(result) && 'atualizado_em' in result) {
+        result.atualizado_em = updatedAt;
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: 'Não foi possível consultar os dados financeiros: ' + error.message }] };
+    }
+  });
+}
+
+function createServer(ownerId) {
+  const server = new McpServer({ name: 'nosso-caixa', version: '1.0.0' });
+
+  addTool(server, 'resumo_financeiro',
+    'Retorna renda, contas, faturas, compromissos e saldo estimado de um mês. Não altera dados.',
+    { mes: monthSchema.optional() },
+    ownerId,
+    (data, args) => monthSummary(data, args.mes || currentMonth()));
+
+  addTool(server, 'comparar_meses',
+    'Compara os principais totais financeiros de dois meses no formato AAAA-MM.',
+    { mes_anterior: monthSchema, mes_atual: monthSchema },
+    ownerId,
+    (data, args) => ({
+      anterior: monthSummary(data, args.mes_anterior),
+      atual: monthSummary(data, args.mes_atual),
+      variacao_contas: monthSummary(data, args.mes_atual).contas - monthSummary(data, args.mes_anterior).contas,
+      variacao_faturas: monthSummary(data, args.mes_atual).faturas_cartao - monthSummary(data, args.mes_anterior).faturas_cartao,
+      variacao_saldo: monthSummary(data, args.mes_atual).saldo_estimado - monthSummary(data, args.mes_anterior).saldo_estimado
+    }));
+
+  addTool(server, 'listar_rendas',
+    'Lista as fontes de renda e seus valores mensais cadastrados.',
+    {},
+    ownerId,
+    (data) => ({ total_mensal: sum(incomeList(data), 'valor_mensal'), rendas: incomeList(data) }));
+
+  addTool(server, 'listar_contas',
+    'Lista as contas previstas para um mês, incluindo recorrência, vencimento e situação de pagamento.',
+    { mes: monthSchema.optional() },
+    ownerId,
+    (data, args) => {
+      const mes = args.mes || currentMonth();
+      const contas = billsFor(data, mes);
+      return { mes, total: sum(contas, 'valor'), contas };
+    });
+
+  addTool(server, 'listar_faturas',
+    'Lista os valores de faturas de cartão cadastrados para um mês.',
+    { mes: monthSchema.optional() },
+    ownerId,
+    (data, args) => {
+      const mes = args.mes || currentMonth();
+      const faturas = cardBills(data, mes);
+      return { mes, total: sum(faturas, 'valor'), faturas };
+    });
+
+  addTool(server, 'listar_caixinhas',
+    'Lista as caixinhas, valores guardados e metas de cada uma.',
+    {},
+    ownerId,
+    (data) => {
+      const caixinhas = (data.boxes || []).map((item) => ({
+        nome: item.name || '', guardado: money(item.saved), meta: money(item.goal),
+        percentual: money(item.goal) > 0 ? Math.round(money(item.saved) / money(item.goal) * 100) : null
+      }));
+      return { total_guardado: sum(caixinhas, 'guardado'), caixinhas };
+    });
+
+  addTool(server, 'listar_metas',
+    'Lista objetivos financeiros e seus prazos e caixinhas vinculadas.',
+    {},
+    ownerId,
+    (data) => ({
+      metas: (data.metas || []).map((item) => {
+        const box = (data.boxes || []).find((b) => b.id === item.bid);
+        return { nome: item.name || '', valor_alvo: money(item.target), prazo: item.ym || null, caixinha: box ? box.name : null };
+      })
+    }));
+
+  addTool(server, 'listar_amortizacoes',
+    'Lista as amortizações registradas por mês e o total amortizado.',
+    { mes: monthSchema.optional() },
+    ownerId,
+    (data, args) => {
+      const rows = (data.amorts || []).filter((item) => !args.mes || item.ym === args.mes)
+        .map((item) => ({ mes: item.ym, valor: money(item.val) }));
+      return { total: sum(rows, 'valor'), amortizacoes: rows };
+    });
+
+  return server;
+}
+
+module.exports = async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ erro: 'Método não permitido.' });
+  }
+
+  let ownerId = null;
+  try { ownerId = await authorized(req); } catch (error) {
+    console.error('Falha ao validar token OAuth MCP.');
+    return res.status(500).json({ erro: 'Falha ao validar autenticação MCP.' });
+  }
+  // A descoberta das ferramentas é pública; a execução de cada ferramenta exige OAuth.
+  const method = req.body && req.body.method;
+  if (!ownerId && !['initialize','notifications/initialized','tools/list','ping','tools/call'].includes(method)) {
+    try {
+      const metadata = require('./_oauth').baseUrl() + '/.well-known/oauth-protected-resource';
+      res.setHeader('WWW-Authenticate', 'Bearer resource_metadata="' + metadata + '", scope="finance:read"');
+    } catch (e) {}
+    return res.status(401).json({ erro: 'Autorização OAuth necessária.' });
+  }
+  const server = createServer(ownerId);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  res.on('close', () => { transport.close(); server.close(); });
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (error) {
+    console.error('Falha no endpoint MCP.');
+    if (!res.headersSent) res.status(500).json({ erro: 'Falha ao processar solicitação MCP.' });
+  }
+};
