@@ -1,45 +1,52 @@
 # Nosso Caixa MCP
 
-Servidor MCP remoto independente para consultar os dados financeiros do Nosso Caixa. Compatível com clientes MCP remotos, incluindo ChatGPT e Claude, usando Streamable HTTP e OAuth 2.1 + PKCE S256.
+Servidor MCP remoto independente para consultar dados financeiros do Nosso Caixa. Implementa Streamable HTTP e OAuth 2.1 Authorization Code + PKCE S256.
 
-## Endpoint
+## Endpoint MCP
 `https://SEU-DOMINIO/api/mcp`
 
-## Implantação
-1. Importe este repositório na Vercel.
-2. Configure as variáveis de ambiente:
-   - `DATABASE_URL`: conexão Neon/PostgreSQL do projeto Nosso Caixa.
-   - `SESSION_SECRET`: **o mesmo valor do painel principal**, pois valida os cookies de sessão.
-   - `ADMIN_USER` e `ADMIN_PASSWORD`: credenciais de administrador iguais às do painel.
-   - `MCP_BASE_URL`: URL HTTPS deste projeto MCP, sem barra final.
-3. Implante e teste os documentos:
-   - `/.well-known/oauth-protected-resource`
-   - `/.well-known/oauth-authorization-server`
-4. Configure o cliente MCP com `/api/mcp` e autenticação OAuth.
+## Implantação na Vercel
+1. Importe `DanielAlmeidaSC/nosso-caixa-mcp` como um projeto novo na Vercel.
+2. Conecte o mesmo banco Neon/PostgreSQL usado pelo painel principal.
+3. Configure as variáveis:
+   - `DATABASE_URL`: a mesma connection string do banco do Nosso Caixa.
+   - `SESSION_SECRET`: exatamente o mesmo valor do painel principal, para validar as sessões.
+   - `ADMIN_USER` e `ADMIN_PASSWORD`: mesmas credenciais administrativas do painel.
+   - `MCP_BASE_URL`: domínio HTTPS atribuído a este novo projeto, sem barra final.
+4. Faça o deploy.
+5. Teste os metadados:
+   - `https://SEU-DOMINIO/.well-known/oauth-protected-resource`
+   - `https://SEU-DOMINIO/.well-known/oauth-authorization-server`
 
-## Clientes
-- ChatGPT: registro dinâmico OAuth (DCR), PKCE S256.
-- Claude: registro dinâmico OAuth (DCR), PKCE S256. Redirects HTTPS de `chatgpt.com` e `claude.ai` são aceitos.
+Não use variáveis reais no GitHub. Consulte `.env.example` para os nomes.
 
-## Ferramentas
-- `resumo_financeiro`
-- `comparar_meses`
-- `listar_rendas`
-- `listar_contas`
-- `listar_faturas`
-- `listar_caixinhas`
-- `listar_metas`
-- `listar_amortizacoes`
+## Conectar ao ChatGPT ou Claude
+Cadastre um servidor/conector MCP remoto com a URL `https://SEU-DOMINIO/api/mcp` e autenticação OAuth. O registro dinâmico de clientes (DCR) e PKCE S256 são usados automaticamente; não há Client Secret ou API key manual.
 
-Todas são somente leitura. O usuário autoriza a própria conta; uma conta nunca pode consultar os dados de outra. Nenhuma API key manual é necessária.
+A implementação aceita URIs de retorno HTTPS dos domínios `chatgpt.com` e `claude.ai`. A disponibilidade de conectores MCP remotos depende do plano, região e versão do cliente.
 
-## Banco compartilhado
-O MCP usa as tabelas `estado`, `usuarios` e tabelas OAuth do painel existente. O módulo `api/_lib.js` cria as tabelas OAuth se não existirem. Não copie nem migre dados: use a mesma conexão Neon.
+No consentimento, o usuário entra com sua conta do Nosso Caixa e autoriza somente leitura. O cookie de sessão é emitido no domínio deste servidor MCP; por isso, o formulário de login é hospedado aqui.
 
-## Segurança
-- Use HTTPS.
-- `SESSION_SECRET` deve ser idêntico ao painel para que o login durante consentimento reconheça a sessão.
-- Nunca publique valores reais de variáveis de ambiente.
-- Tokens persistidos como hashes; access token dura 15 minutos e refresh token 30 dias.
+## Ferramentas somente leitura
+- `resumo_financeiro({ mes? })`
+- `comparar_meses({ mes_anterior, mes_atual })`
+- `listar_rendas()`
+- `listar_contas({ mes? })`
+- `listar_faturas({ mes? })`
+- `listar_caixinhas()`
+- `listar_metas()`
+- `listar_amortizacoes({ mes? })`
+
+Meses usam `AAAA-MM`. Quando omitido, o mês atual é calculado no fuso de São Paulo.
+
+## Dados e segurança
+- O servidor usa o mesmo banco Neon do painel. Não migre nem duplique os dados.
+- Cada usuário consulta somente a própria conta; os dados do administrador usam o registro legado `casal`.
+- As tabelas OAuth são criadas automaticamente: `mcp_oauth_clients`, `mcp_oauth_codes`, `mcp_oauth_access_tokens` e `mcp_oauth_refresh_tokens`.
+- Access tokens duram 15 minutos; refresh tokens duram 30 dias e são rotacionados.
+- Tokens são armazenados como hashes.
 - Escopo único: `finance:read`.
-- O endpoint MCP não oferece ferramentas de escrita.
+- Não existem ferramentas de inclusão, alteração ou exclusão de lançamentos.
+
+## Observação
+A implantação independente ainda precisa ser validada no domínio definitivo da Vercel com os fluxos reais de registro DCR, login, consentimento, chamada de ferramenta, renovação e revogação em cada cliente.
