@@ -87,6 +87,28 @@ function monthSummary(data, month) {
   };
 }
 
+function apartmentSummary(data) {
+  const apt = data.apt || {};
+  const total = Math.max(0, Math.trunc(money(apt.total)));
+  const restantes = Math.max(0, Math.min(total || money(apt.restantes), Math.trunc(money(apt.restantes))));
+  const pagas = Math.max(0, total - restantes);
+  const historico = (data.pays || []).slice().sort((a, b) =>
+    String(b.ym || '').localeCompare(String(a.ym || ''))
+  ).map((item) => ({ mes: item.ym || null, valor_pago: money(item.val) }));
+  return {
+    valor_parcela: money(apt.parcela),
+    saldo_devedor_atual: money(apt.divida),
+    total_parcelas: total,
+    parcelas_pagas: pagas,
+    parcelas_restantes: restantes,
+    total_amortizado: money(apt.amort),
+    mes_primeira_parcela: apt.inicio || null,
+    total_registros_pagamento: historico.length,
+    valor_total_registrado_em_pagamentos: sum(historico, 'valor_pago'),
+    historico_parcelas_pagas: historico
+  };
+}
+
 function addTool(server, name, description, schema, ownerId, handler) {
   server.registerTool(name, {
     description,
@@ -195,6 +217,30 @@ function createServer(ownerId) {
       const rows = (data.amorts || []).filter((item) => !args.mes || item.ym === args.mes)
         .map((item) => ({ mes: item.ym, valor: money(item.val) }));
       return { total: sum(rows, 'valor'), amortizacoes: rows };
+    });
+
+  addTool(server, 'consultar_financiamento_apartamento',
+    'Consulta saldo devedor atual, valor da parcela, total de parcelas, parcelas pagas e restantes e total amortizado do financiamento do apartamento.',
+    {},
+    ownerId,
+    (data) => apartmentSummary(data));
+
+  addTool(server, 'listar_parcelas_apartamento',
+    'Lista as parcelas do apartamento já pagas e informa quantas ainda faltam. Pode filtrar o histórico por mês no formato AAAA-MM.',
+    { mes: monthSchema.optional() },
+    ownerId,
+    (data, args) => {
+      const resumo = apartmentSummary(data);
+      const pagamentos = resumo.historico_parcelas_pagas.filter((item) => !args.mes || item.mes === args.mes);
+      return {
+        total_parcelas: resumo.total_parcelas,
+        parcelas_pagas: resumo.parcelas_pagas,
+        parcelas_restantes: resumo.parcelas_restantes,
+        mes_filtro: args.mes || null,
+        quantidade_registros: pagamentos.length,
+        valor_total_registrado: sum(pagamentos, 'valor_pago'),
+        pagamentos
+      };
     });
 
   return server;
