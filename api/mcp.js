@@ -193,6 +193,7 @@ function createServer(authContext) {
         .map((item) => {
           const card = (data.cartoes || []).find((c) => c.id === item.cid);
           return {
+            id: item.id || null,
             cartao: card ? card.name : 'Cartão não identificado',
             mes: String(item.ym || '').slice(0, 7) || null,
             valor: money(item.val)
