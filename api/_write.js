@@ -82,6 +82,17 @@ function registerWriteTools(server,ctx){
   if(tipo==='amorts')amortEffect(aptOf(d),row,-1);
   return{acao:'criado',tipo,registro:row};
  }));
+ tool('atualizar_fatura','Altera o valor de uma fatura de cartão já cadastrada no painel do usuário autenticado. Primeiro use listar_faturas para localizar a fatura e obter seu id. Informe o id exato e o novo valor em reais. Não cria outra fatura e não altera faturas de outros usuários.',{
+  id:z.string().min(1).max(40).describe('ID exato retornado por listar_faturas.'),
+  valor:z.number().nonnegative().max(1e12).describe('Novo valor total da fatura em reais.')
+ },({id,valor})=>mutate(owner,d=>{
+  const list=arr(d,'card'),i=list.findIndex(x=>x.id===id);
+  if(i<0)throw Error('Fatura não encontrada para este usuário. Consulte listar_faturas e tente novamente com o ID retornado.');
+  const next=num(valor,'valor');
+  list[i]={...list[i],val:next};
+  return{acao:'fatura_atualizada',fatura:{id:list[i].id,cartao:(arr(d,'cartoes').find(c=>c.id===list[i].cid)||{}).name||'Cartão não identificado',mes:list[i].ym,valor:list[i].val}};
+ }));
+ 
  tool('atualizar_registro','Edita um registro existente por tipo e ID. Pagamentos e amortizações ajustam o financiamento automaticamente.',{
   tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),id:z.string().min(1).max(40),dados:z.record(z.unknown())
  },({tipo,id,dados})=>mutate(owner,d=>{
