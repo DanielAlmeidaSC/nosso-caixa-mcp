@@ -1,4 +1,4 @@
-// MCP remoto do Nosso Caixa — somente leitura, autenticado por OAuth.
+// MCP remoto do Nosso Caixa — leitura e escrita, autenticado por OAuth.
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { z } = require('zod');
@@ -258,6 +258,33 @@ function createServer(authContext) {
   return server;
 }
 
+// O SDK monta os cabeçalhos a partir de req.rawHeaders (Content-Type em especial),
+// então alterar apenas req.headers não tem efeito.
+function setHeader(req, name, value) {
+  req.headers[name] = value;
+  const raw = [];
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    if (req.rawHeaders[i].toLowerCase() !== name) raw.push(req.rawHeaders[i], req.rawHeaders[i + 1]);
+  }
+  raw.push(name, value);
+  req.rawHeaders = raw;
+}
+
+// A Vercel entrega req.body como objeto, texto, Buffer ou undefined, conforme o Content-Type.
+async function readPayload(req) {
+  let body = req.body;
+  if (body === undefined) {
+    body = await new Promise((resolve, reject) => {
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
+  if (Buffer.isBuffer(body)) body = body.toString('utf8');
+  return typeof body === 'string' ? JSON.parse(body) : body;
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -273,24 +300,26 @@ module.exports = async (req, res) => {
   }
   // A descoberta MCP (initialize/tools/list) permanece pública.
   // A autorização é exigida dentro de cada ferramenta, antes de acessar dados ou gravar alterações.
-  // Compatibilidade com clientes MCP que enviam Accept: */* ou um único media type.
-  // O SDK v1 valida explicitamente application/json e text/event-stream.
-  // A Vercel já desserializa corpos JSON para objetos em req.body.
-  // Se o cliente/proxy enviar um Content-Type não reconhecido, normalizamos
-  // somente quando há um objeto JSON efetivamente disponível.
-  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
-    req.headers['content-type'] = 'application/json';
+  // Lê e converte o corpo antes de entregar ao SDK, qualquer que seja o Content-Type.
+  const originalType = req.headers['content-type'] || '(ausente)';
+  let payload;
+  try { payload = await readPayload(req); } catch (error) {
+    console.error('Corpo MCP inválido. Content-Type recebido:', originalType);
+    return res.status(400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error: Invalid JSON' }, id: null });
   }
-  const accepted = String(req.headers.accept || '');
-  if (!accepted.includes('application/json') || !accepted.includes('text/event-stream')) {
-    req.headers.accept = [accepted, 'application/json', 'text/event-stream'].filter(Boolean).join(', ');
+  if (!String(originalType).startsWith('application/json')) {
+    console.log('Content-Type MCP normalizado. Recebido:', originalType);
   }
+  // Compatibilidade: o SDK exige estes dois cabeçalhos exatamente assim.
+  setHeader(req, 'content-type', 'application/json');
+  setHeader(req, 'accept', 'application/json, text/event-stream');
+
   const server = createServer(ownerId);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on('close', () => { transport.close(); server.close(); });
   try {
     await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
+    await transport.handleRequest(req, res, payload);
   } catch (error) {
     console.error('Falha no endpoint MCP.');
     if (!res.headersSent) res.status(500).json({ erro: 'Falha ao processar solicitação MCP.' });
