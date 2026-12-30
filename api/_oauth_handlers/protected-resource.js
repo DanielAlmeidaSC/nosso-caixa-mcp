@@ -5,7 +5,7 @@ module.exports = (req, res) => {
   try {
     return res.status(200).json({
       resource: resourceUri(), authorization_servers: [baseUrl()],
-      scopes_supported: ['finance:read'], resource_documentation: baseUrl() + '/MCP.md'
+      scopes_supported: ['finance:read', 'finance:write'], resource_documentation: baseUrl() + '/MCP.md'
     });
   } catch (e) { return res.status(500).json({ error: 'server_configuration_error' }); }
 };
