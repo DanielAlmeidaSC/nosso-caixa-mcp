@@ -282,6 +282,7 @@ async function readPayload(req) {
     });
   }
   if (Buffer.isBuffer(body)) body = body.toString('utf8');
+  if (body === '') return undefined;
   return typeof body === 'string' ? JSON.parse(body) : body;
 }
 
@@ -304,8 +305,19 @@ module.exports = async (req, res) => {
   const originalType = req.headers['content-type'] || '(ausente)';
   let payload;
   try { payload = await readPayload(req); } catch (error) {
-    console.error('Corpo MCP inválido. Content-Type recebido:', originalType);
+    console.error('Corpo MCP inválido. Content-Type recebido:', originalType, '| bytes:', req.headers['content-length'], '| Content-Encoding:', req.headers['content-encoding'] || '(nenhum)');
     return res.status(400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error: Invalid JSON' }, id: null });
+  }
+  // POST sem corpo é uma sondagem do cliente (o aiohttp a envia como application/octet-stream).
+  // Sem token, respondemos com o desafio OAuth para o cliente localizar o login.
+  if (payload === undefined) {
+    console.log('POST MCP sem corpo. Autenticado:', Boolean(ownerId));
+    if (ownerId) return res.status(400).json({ jsonrpc: '2.0', error: { code: -32600, message: 'Invalid Request: empty body' }, id: null });
+    try {
+      const metadata = require('./_oauth').baseUrl() + '/.well-known/oauth-protected-resource';
+      res.setHeader('WWW-Authenticate', 'Bearer resource_metadata="' + metadata + '", scope="finance:read finance:write"');
+    } catch (e) {}
+    return res.status(401).json({ erro: 'Autorização OAuth necessária.' });
   }
   if (!String(originalType).startsWith('application/json')) {
     console.log('Content-Type MCP normalizado. Recebido:', originalType);
