@@ -64,7 +64,7 @@ function amortEffect(a,p,dir){a.divida=Math.max(0,Number(a.divida||0)+dir*Number
 function registerWriteTools(server,ctx){
  const owner=ctx&&ctx.ownerId, scopes=ctx&&ctx.scopes||[];
  const tool=(name,description,inputSchema,handler)=>server.registerTool(name,{
-  description,inputSchema,annotations:{readOnlyHint:false,destructiveHint:false},
+  description,inputSchema,annotations:{readOnlyHint:false,destructiveHint:['excluir_registro','gerenciar_painel','gerenciar_conteudo_bloco'].includes(name)},
   securitySchemes:[{type:'oauth2',scopes:['finance:write']}],_meta:{securitySchemes:[{type:'oauth2',scopes:['finance:write']}]}
  },async args=>{
   if(!owner||!scopes.includes('finance:write'))return{isError:true,content:[{type:'text',text:'Permissão de escrita não autorizada. Reconecte e aprove a permissão de alteração.'}]};
@@ -128,14 +128,14 @@ function registerWriteTools(server,ctx){
    if(b.t==='grafico'||b.t==='kpi'){let source=ws.find(x=>x.t==='tabela');if(!source){source={id:uid(),t:'tabela',title:'Registros',rows:[]};ws.push(source);}b.src=source.id;}
    if(b.t==='tabela')b.rows=[];if(b.t==='check')b.items=[];if(b.t==='nota')b.text=String(p.text||'').slice(0,5000);
    if(b.t==='grafico'){b.kind=['bar','line','doughnut'].includes(p.kind)?p.kind:'bar';b.by=['c','m'].includes(p.by)?p.by:'c';}
-   if(b.t==='kpi')b.op=['sum','count','avg'].includes(p.op)?p.op:'sum';if(p.src)b.src=String(p.src).slice(0,40);
+   if(b.t==='kpi')b.op=['sum','count','avg'].includes(p.op)?p.op:'sum';if(p.src){const source=ws.find(x=>x.id===String(p.src)&&x.t==='tabela');if(!source)throw Error('A origem informada precisa ser uma tabela existente nesta página ou seção.');b.src=source.id;}
    ws.push(b);return{acao:'bloco_criado',bloco:b,local:a.section_id?'secao':'inicio'};
   }
   const i=ws.findIndex(b=>b.id===a.block_id);if(i<0)throw Error('Bloco não encontrado.');
   if(a.acao==='excluir_bloco'){ws.splice(i,1);return{acao:'bloco_excluido',id:a.block_id};}
   const b=ws[i],p=obj(a.propriedades);if(a.titulo!==undefined)b.title=txt(a.titulo,'o título',80);
   if(b.t==='nota'&&p.text!==undefined)b.text=String(p.text).slice(0,5000);
-  if(p.src!==undefined)b.src=String(p.src).slice(0,40);
+  if(p.src!==undefined){const source=ws.find(x=>x.id===String(p.src)&&x.t==='tabela');if(!source)throw Error('A origem informada precisa ser uma tabela existente nesta página ou seção.');b.src=source.id;}
   if(b.t==='grafico'){if(['bar','line','doughnut'].includes(p.kind))b.kind=p.kind;if(['c','m'].includes(p.by))b.by=p.by;}
   if(b.t==='kpi'&&['sum','count','avg'].includes(p.op))b.op=p.op;
   return{acao:'bloco_atualizado',bloco:b};
