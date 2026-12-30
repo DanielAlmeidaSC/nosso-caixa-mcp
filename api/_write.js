@@ -89,12 +89,17 @@ function registerWriteTools(server,ctx){
   if(tipo==='amorts')amortEffect(aptOf(d),row,-1);
   return{acao:'criado',tipo,registro:row};
  }));
- tool('registrar_transacao_cartao','Registra uma compra ou transação no cartão. Informe o cartão, a data real da compra, a descrição e o valor. O mês da fatura é calculado pelo dia de fechamento configurado no cartão e o valor é somado automaticamente à fatura correspondente. A operação é idempotente apenas por novo ID; não repita a chamada para a mesma compra.',{
-  cartao_id:z.string().min(1).max(40),data:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),descricao:z.string().min(1).max(160),valor:z.number().positive().max(1e12)
- },({cartao_id,data,descricao,valor})=>mutate(owner,d=>{
-  const row=normalize('cardTx',{cid:cartao_id,date:data,desc:descricao,val:valor},d,true);row.id=uid();
+ tool('listar_cartoes','Lista os cartões cadastrados para o usuário autenticado. Sempre consulte esta ferramenta antes de registrar uma compra se o identificador do cartão não estiver disponível. Retorna o ID interno, nome e dia de fechamento de cada cartão.',{},
+  async()=>{await init();const rows=await db()`select dados from estado where id=${owner} limit 1`;const d=rows.length?obj(rows[0].dados):{};return{cartoes:arr(d,'cartoes').map(c=>({id:c.id,nome:c.name,dia_fechamento:Number(c.closeDay)||25}))};});
+ tool('registrar_transacao_cartao','Registra uma compra no cartão. Informe o nome do cartão exatamente como aparece em listar_cartoes (ou seu ID, se já conhecido), a data real da compra, descrição e valor. O servidor resolve o ID internamente, calcula o mês da fatura pelo fechamento e soma o valor automaticamente. Não invente nem solicite um ID quando o nome do cartão estiver disponível.',{
+  cartao:z.string().min(1).max(100),data:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),descricao:z.string().min(1).max(160),valor:z.number().positive().max(1e12)
+ },({cartao,data,descricao,valor})=>mutate(owner,d=>{
+  const key=String(cartao).trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLocaleLowerCase('pt-BR');
+  const selected=arr(d,'cartoes').find(c=>String(c.id)===String(cartao).trim()||String(c.name||'').trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLocaleLowerCase('pt-BR')===key);
+  if(!selected){const available=arr(d,'cartoes').map(c=>c.name).filter(Boolean);throw Error('Cartão não encontrado. Cartões cadastrados: '+(available.join(', ')||'nenhum cartão cadastrado')+'. Use listar_cartoes e informe um nome válido.');}
+  const row=normalize('cardTx',{cid:selected.id,date:data,desc:descricao,val:valor},d,true);row.id=uid();
   arr(d,'cardTx').push(row);adjustInvoice(d,row.cid,row.ym,row.val);
-  return{acao:'transacao_registrada',transacao:{id:row.id,cartao:(arr(d,'cartoes').find(c=>c.id===row.cid)||{}).name,descricao:row.desc,data:row.date,valor:row.val,fatura_mes:row.ym},fatura:{mes:row.ym,valor:arr(d,'card').find(c=>c.cid===row.cid&&c.ym===row.ym)?.val||0}};
+  return{acao:'transacao_registrada',transacao:{id:row.id,cartao:selected.name,descricao:row.desc,data:row.date,valor:row.val,fatura_mes:row.ym},fatura:{mes:row.ym,valor:arr(d,'card').find(c=>c.cid===row.cid&&c.ym===row.ym)?.val||0}};
  }));
  tool('listar_transacoes_cartao','Lista transações do extrato, com filtro opcional por cartão e período. Retorna também o mês de fatura calculado.',{
   cartao_id:z.string().optional(),mes:z.string().regex(/^\\d{4}-\\d{2}$/).optional()
