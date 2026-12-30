@@ -14,7 +14,7 @@ function params(source) {
     code_challenge_method: source.code_challenge_method,
     state: source.state,
     resource: source.resource,
-    scope: source.scope || 'finance:read finance:write'
+    scope: 'finance:read finance:write'
   };
 }
 async function validate(p) {
