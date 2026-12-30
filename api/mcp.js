@@ -146,7 +146,7 @@ function addTool(server, name, description, schema, authContext, handler) {
 
 function createServer(authContext) {
   const ownerId = authContext && authContext.ownerId;
-  const server = new McpServer({ name: 'nosso-caixa', version: '1.0.0' });
+  const server = new McpServer({ name: 'nosso-caixa', version: '1.1.0' });
 
   addTool(server, 'resumo_financeiro',
     'Retorna renda, contas, faturas, compromissos e saldo estimado de um mês. Não altera dados.',
