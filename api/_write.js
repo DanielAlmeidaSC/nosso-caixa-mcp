@@ -87,6 +87,7 @@ function registerWriteTools(server,ctx){
  },({tipo,id,dados})=>mutate(owner,d=>{
   const list=arr(d,tipo),i=list.findIndex(x=>x.id===id);if(i<0)throw Error('Registro não encontrado.');
   const old={...list[i]},next={...old,...normalize(tipo,obj(dados),d,false),id:old.id};
+  if(tipo==='card'&&list.some((x,j)=>j!==i&&x.cid===next.cid&&x.ym===next.ym))throw Error('Já existe uma fatura para esse cartão e mês.');
   if(tipo==='pays'){const a=aptOf(d);payEffect(a,old,1);payEffect(a,next,-1);}
   if(tipo==='amorts'){const a=aptOf(d);amortEffect(a,old,1);amortEffect(a,next,-1);}
   list[i]=next;return{acao:'atualizado',tipo,registro:next};
@@ -95,6 +96,9 @@ function registerWriteTools(server,ctx){
   tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),id:z.string().min(1).max(40)
  },({tipo,id})=>mutate(owner,d=>{
   const list=arr(d,tipo),i=list.findIndex(x=>x.id===id);if(i<0)throw Error('Registro não encontrado.');
+  if(tipo==='people'&&arr(d,'incomes').some(x=>x.pid===id))throw Error('Não é possível excluir uma pessoa vinculada a rendas. Remova ou altere as rendas primeiro.');
+  if(tipo==='boxes'&&arr(d,'metas').some(x=>x.bid===id))throw Error('Não é possível excluir uma caixinha vinculada a metas. Altere as metas primeiro.');
+  if(tipo==='cartoes'&&arr(d,'card').some(x=>x.cid===id))throw Error('Não é possível excluir um cartão que possui faturas cadastradas. Remova as faturas primeiro.');
   if(tipo==='people'&&arr(d,'incomes').some(x=>x.pid===id))throw Error('Não é possível excluir uma pessoa vinculada a rendas. Remova ou altere as rendas primeiro.');
   if(tipo==='boxes'&&arr(d,'metas').some(x=>x.bid===id))throw Error('Não é possível excluir uma caixinha vinculada a metas. Altere as metas primeiro.');
   if(tipo==='cartoes'&&arr(d,'card').some(x=>x.cid===id))throw Error('Não é possível excluir um cartão que possui faturas cadastradas. Remova as faturas primeiro.');
