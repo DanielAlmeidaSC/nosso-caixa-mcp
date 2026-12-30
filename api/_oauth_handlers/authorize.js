@@ -21,7 +21,7 @@ async function validate(p) {
   if (p.response_type !== 'code' || !p.client_id || !p.redirect_uri ||
       !p.code_challenge || p.code_challenge_method !== 'S256' ||
       !p.state || p.state.length > 500 || p.resource !== resourceUri() ||
-      (!String(p.scope || 'finance:read finance:write').split(/\\s+/).includes('finance:read') || String(p.scope || 'finance:read finance:write').split(/\\s+/).some(x => !['finance:read','finance:write'].includes(x))))) return null;
+      (!String(p.scope || 'finance:read finance:write').split(/\s+/).includes('finance:read') || String(p.scope || 'finance:read finance:write').split(/\\s+/).some(x => !['finance:read','finance:write'].includes(x))))) return null;
   await init();
   const rows = await db()`select client_name, redirect_uris from mcp_oauth_clients where client_id = ${p.client_id} limit 1`;
   if (!rows.length || !Array.isArray(rows[0].redirect_uris) || !rows[0].redirect_uris.includes(p.redirect_uri)) return null;
