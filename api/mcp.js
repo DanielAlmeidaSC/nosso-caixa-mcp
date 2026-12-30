@@ -273,6 +273,12 @@ module.exports = async (req, res) => {
   }
   // A descoberta MCP (initialize/tools/list) permanece pública.
   // A autorização é exigida dentro de cada ferramenta, antes de acessar dados ou gravar alterações.
+  // Compatibilidade com clientes MCP que enviam Accept: */* ou um único media type.
+  // O SDK v1 valida explicitamente application/json e text/event-stream.
+  const accepted = String(req.headers.accept || '');
+  if (!accepted.includes('application/json') || !accepted.includes('text/event-stream')) {
+    req.headers.accept = [accepted, 'application/json', 'text/event-stream'].filter(Boolean).join(', ');
+  }
   const server = createServer(ownerId);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on('close', () => { transport.close(); server.close(); });
