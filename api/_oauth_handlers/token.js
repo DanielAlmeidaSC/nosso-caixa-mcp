@@ -20,7 +20,7 @@ module.exports = async (req, res) => {
     if (!p.client_id || p.resource !== resourceUri()) return res.status(400).json({ error:'invalid_request' });
     if (p.grant_type === 'authorization_code') {
       if (!p.code || !p.redirect_uri || !p.code_verifier) return res.status(400).json({ error:'invalid_request' });
-      const rows = await sql`select user_id,client_id,redirect_uri,code_challenge,resource
+      const rows = await sql`select user_id,client_id,redirect_uri,code_challenge,resource,scope
         from mcp_oauth_codes where code_hash = ${hash(p.code)} and used_at is null and expires_at > now() limit 1`;
       if (!rows.length) return res.status(400).json({ error:'invalid_grant' });
       const c = rows[0];
@@ -30,7 +30,7 @@ module.exports = async (req, res) => {
       const consumed = await sql`update mcp_oauth_codes set used_at=now()
         where code_hash=${hash(p.code)} and used_at is null and expires_at > now() returning user_id`;
       if (!consumed.length) return res.status(400).json({ error:'invalid_grant' });
-      return res.status(200).json(await issue(c.user_id,c.client_id,c.resource,'finance:read'));
+      return res.status(200).json(await issue(c.user_id,c.client_id,c.resource,c.scope || 'finance:read'));
     }
     if (p.grant_type === 'refresh_token') {
       if (!p.refresh_token) return res.status(400).json({ error:'invalid_request' });

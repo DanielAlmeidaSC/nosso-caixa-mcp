@@ -14,14 +14,15 @@ function params(source) {
     code_challenge_method: source.code_challenge_method,
     state: source.state,
     resource: source.resource,
-    scope: source.scope || 'finance:read'
+    scope: source.scope || 'finance:read finance:write'
   };
 }
 async function validate(p) {
+  const scopes = String(p.scope || 'finance:read finance:write').split(/\s+/);
   if (p.response_type !== 'code' || !p.client_id || !p.redirect_uri ||
       !p.code_challenge || p.code_challenge_method !== 'S256' ||
       !p.state || p.state.length > 500 || p.resource !== resourceUri() ||
-      (p.scope && !String(p.scope).split(' ').includes('finance:read'))) return null;
+      !scopes.includes('finance:read') || scopes.some(x => !['finance:read','finance:write'].includes(x))) return null;
   await init();
   const rows = await db()`select client_name, redirect_uris from mcp_oauth_clients where client_id = ${p.client_id} limit 1`;
   if (!rows.length || !Array.isArray(rows[0].redirect_uris) || !rows[0].redirect_uris.includes(p.redirect_uri)) return null;
@@ -45,7 +46,7 @@ module.exports = async (req, res) => {
       return res.send(page('Entrar no Nosso Caixa', content));
     }
     if (req.method === 'GET') {
-      const content = '<p><b>' + esc(client.client_name) + '</b> solicita acesso de leitura aos dados financeiros da conta <b>' + esc(user.usuario || user.nome) + '</b>.</p><p>Permissão solicitada: consultar rendas, contas, faturas, caixinhas, metas e amortizações. Nenhum lançamento poderá ser alterado.</p><form method="post" action="/api/oauth/authorize">' + hidden(p) + '<button name="decision" value="approve">Autorizar acesso</button><button name="decision" value="deny" style="background:#777">Cancelar</button></form><small>Você pode revogar o acesso posteriormente nas configurações da integração.</small>';
+      const content = '<p><b>' + esc(client.client_name) + '</b> solicita acesso aos dados financeiros da conta <b>' + esc(user.usuario || user.nome) + '</b>.</p><p>Permissões solicitadas: consultar, criar, editar e excluir lançamentos; atualizar financiamento; criar, editar e remover seções, blocos, linhas e checklists do painel.</p><form method="post" action="/api/oauth/authorize">' + hidden(p) + '<button name="decision" value="approve">Autorizar acesso</button><button name="decision" value="deny" style="background:#777">Cancelar</button></form><small>Você pode revogar o acesso posteriormente nas configurações da integração.</small>';
       res.status(200); res.setHeader('Content-Type','text/html; charset=utf-8');
       return res.send(page('Autorizar integração', content));
     }
@@ -55,8 +56,8 @@ module.exports = async (req, res) => {
       return res.end();
     }
     const code = randomToken();
-    await db()`insert into mcp_oauth_codes(code_hash,user_id,client_id,redirect_uri,code_challenge,resource,expires_at)
-      values(${hash(code)},${user.id},${p.client_id},${p.redirect_uri},${p.code_challenge},${p.resource},${new Date(Date.now()+5*60*1000).toISOString()})`;
+    await db()`insert into mcp_oauth_codes(code_hash,user_id,client_id,redirect_uri,code_challenge,resource,scope,expires_at)
+      values(${hash(code)},${user.id},${p.client_id},${p.redirect_uri},${p.code_challenge},${p.resource},${p.scope},${new Date(Date.now()+5*60*1000).toISOString()})`;
     const target = new URL(p.redirect_uri);
     target.searchParams.set('code',code); target.searchParams.set('state',p.state); target.searchParams.set('iss', require('../_oauth').baseUrl());
     res.status(302); res.setHeader('Location',target.toString());
