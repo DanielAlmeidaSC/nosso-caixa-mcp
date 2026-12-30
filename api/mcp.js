@@ -122,8 +122,8 @@ function addTool(server, name, description, schema, authContext, handler) {
     _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['finance:read'] }] }
   }, async (args) => {
     if (!ownerId) {
-      let challenge = 'Bearer error="invalid_token", error_description="Entre no Nosso Caixa para autorizar o acesso.", scope="finance:read"';
-      try { challenge = 'Bearer resource_metadata="' + require('./_oauth').baseUrl() + '/.well-known/oauth-protected-resource", error="invalid_token", error_description="Entre no Nosso Caixa para autorizar o acesso.", scope="finance:read"'; } catch (e) {}
+      let challenge = 'Bearer error="invalid_token", error_description="Entre no Nosso Caixa para autorizar o acesso.", scope="finance:read finance:write"';
+      try { challenge = 'Bearer resource_metadata="' + require('./_oauth').baseUrl() + '/.well-known/oauth-protected-resource", error="invalid_token", error_description="Entre no Nosso Caixa para autorizar o acesso.", scope="finance:read finance:write"'; } catch (e) {}
       return {
         isError: true,
         content: [{ type: 'text', text: 'Autorização necessária. Conecte sua conta do Nosso Caixa para consultar seus dados.' }],
@@ -276,7 +276,7 @@ module.exports = async (req, res) => {
   if (!ownerId && !['initialize','notifications/initialized','tools/list','ping','tools/call'].includes(method)) {
     try {
       const metadata = require('./_oauth').baseUrl() + '/.well-known/oauth-protected-resource';
-      res.setHeader('WWW-Authenticate', 'Bearer resource_metadata="' + metadata + '", scope="finance:read"');
+      res.setHeader('WWW-Authenticate', 'Bearer resource_metadata="' + metadata + '", scope="finance:read finance:write"');
     } catch (e) {}
     return res.status(401).json({ erro: 'Autorização OAuth necessária.' });
   }
