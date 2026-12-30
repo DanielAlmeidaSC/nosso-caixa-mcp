@@ -38,7 +38,7 @@ function normalize(type,input,d,creating){
   for(const k of ['val','goal','saved','target'])if(k in o)o[k]=num(o[k],k);
   if('day'in o)o.day=Math.max(1,Math.min(31,Math.trunc(num(o.day,'dia'))));
   if('closeDay'in o)o.closeDay=Math.max(1,Math.min(31,Math.trunc(num(o.closeDay,'dia de fechamento'))));
-  if('date'in o){if(typeof o.date!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(o.date)||!Number.isFinite(Date.parse(o.date+'T12:00:00Z')))throw Error('Informe uma data válida no formato AAAA-MM-DD.');}
+  if('date'in o){if(typeof o.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(o.date)||!Number.isFinite(Date.parse(o.date+'T12:00:00Z')))throw Error('Informe uma data válida no formato AAAA-MM-DD.');}
   if('ym'in o)o.ym=month.parse(o.ym);
   if('rec'in o)o.rec=Boolean(o.rec);
   if('dec'in o)o.dec=Boolean(o.dec);
@@ -92,17 +92,17 @@ function registerWriteTools(server,ctx){
  tool('listar_cartoes','Lista os cartões cadastrados para o usuário autenticado. Sempre consulte esta ferramenta antes de registrar uma compra se o identificador do cartão não estiver disponível. Retorna o ID interno, nome e dia de fechamento de cada cartão.',{},
   async()=>{await init();const rows=await db()`select dados from estado where id=${owner} limit 1`;const d=rows.length?obj(rows[0].dados):{};return{cartoes:arr(d,'cartoes').map(c=>({id:c.id,nome:c.name,dia_fechamento:Number(c.closeDay)||25}))};});
  tool('registrar_transacao_cartao','Registra uma compra no cartão. Informe o nome do cartão exatamente como aparece em listar_cartoes (ou seu ID, se já conhecido), a data real da compra, descrição e valor. O servidor resolve o ID internamente, calcula o mês da fatura pelo fechamento e soma o valor automaticamente. Não invente nem solicite um ID quando o nome do cartão estiver disponível.',{
-  cartao:z.string().min(1).max(100),data:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),descricao:z.string().min(1).max(160),valor:z.number().positive().max(1e12)
+  cartao:z.string().min(1).max(100),data:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),descricao:z.string().min(1).max(160),valor:z.number().positive().max(1e12)
  },({cartao,data,descricao,valor})=>mutate(owner,d=>{
-  const key=String(cartao).trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLocaleLowerCase('pt-BR');
-  const selected=arr(d,'cartoes').find(c=>String(c.id)===String(cartao).trim()||String(c.name||'').trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLocaleLowerCase('pt-BR')===key);
+  const key=String(cartao).trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
+  const selected=arr(d,'cartoes').find(c=>String(c.id)===String(cartao).trim()||String(c.name||'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR')===key);
   if(!selected){const available=arr(d,'cartoes').map(c=>c.name).filter(Boolean);throw Error('Cartão não encontrado. Cartões cadastrados: '+(available.join(', ')||'nenhum cartão cadastrado')+'. Use listar_cartoes e informe um nome válido.');}
   const row=normalize('cardTx',{cid:selected.id,date:data,desc:descricao,val:valor},d,true);row.id=uid();
   arr(d,'cardTx').push(row);adjustInvoice(d,row.cid,row.ym,row.val);
   return{acao:'transacao_registrada',transacao:{id:row.id,cartao:selected.name,descricao:row.desc,data:row.date,valor:row.val,fatura_mes:row.ym},fatura:{mes:row.ym,valor:arr(d,'card').find(c=>c.cid===row.cid&&c.ym===row.ym)?.val||0}};
  }));
  tool('listar_transacoes_cartao','Lista transações do extrato, com filtro opcional por cartão e período. Retorna também o mês de fatura calculado.',{
-  cartao_id:z.string().optional(),mes:z.string().regex(/^\\d{4}-\\d{2}$/).optional()
+  cartao_id:z.string().optional(),mes:z.string().regex(/^\d{4}-\d{2}$/).optional()
  },async ({cartao_id,mes})=>{
   await init();const rows=await db()`select dados from estado where id=${owner} limit 1`;
   const d=rows.length?obj(rows[0].dados):{};
@@ -110,7 +110,7 @@ function registerWriteTools(server,ctx){
   return{quantidade:items.length,total:items.reduce((t,x)=>t+Number(x.val||0),0),transacoes:items.map(x=>({id:x.id,cartao:(arr(d,'cartoes').find(c=>c.id===x.cid)||{}).name||'Cartão não identificado',descricao:x.desc,data:x.date,valor:Number(x.val||0),mes_fatura:x.ym}))};
  });
  tool('editar_transacao_cartao','Edita uma transação existente e recalcula automaticamente os valores das faturas antiga e nova.',{
-  id:z.string().min(1).max(40),cartao_id:z.string().min(1).max(40).optional(),data:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),descricao:z.string().min(1).max(160).optional(),valor:z.number().positive().max(1e12).optional()
+  id:z.string().min(1).max(40),cartao_id:z.string().min(1).max(40).optional(),data:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),descricao:z.string().min(1).max(160).optional(),valor:z.number().positive().max(1e12).optional()
  },a=>mutate(owner,d=>{
   const rows=arr(d,'cardTx'),i=rows.findIndex(x=>x.id===a.id);if(i<0)throw Error('Transação não encontrada.');
   const old=rows[i],next={...old,cid:a.cartao_id||old.cid,date:a.data||old.date,desc:a.descricao||old.desc,val:a.valor===undefined?old.val:num(a.valor,'valor')};
