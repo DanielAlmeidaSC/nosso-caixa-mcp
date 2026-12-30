@@ -47,6 +47,8 @@ function normalize(type,input,d,creating){
   if('cid'in o&&!arr(d,'cartoes').some(x=>x.id===o.cid))throw Error('Cartão não encontrado.');
   if('bid'in o&&o.bid&&!arr(d,'boxes').some(x=>x.id===o.bid))throw Error('Caixinha vinculada não encontrada.');
   if(creating){
+    const required={people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name'],contas:['name','val','day','ym'],metas:['name','target','ym'],card:['cid','ym','val'],pays:['ym','val'],amorts:['ym','val']}[type]||[];
+    for(const k of required)if(o[k]===undefined||o[k]===null||o[k]==='')throw Error('Campo obrigatório: '+k+'.');
     if(type==='incomes')o.desc=txt(o.desc,'a descrição');
     if(type==='contas'){o.day=Math.max(1,Math.min(31,Math.trunc(num(o.day||1,'dia'))));o.rec=Boolean(o.rec);o.paid={};}
     if(['card','pays','amorts','metas'].includes(type))o.ym=month.parse(o.ym);
@@ -116,6 +118,7 @@ function registerWriteTools(server,ctx){
   let ws=d.cfg.homeWs;if(a.section_id){const s=secs.find(x=>x.id===a.section_id);if(!s)throw Error('Seção não encontrada.');if(!Array.isArray(s.ws))s.ws=[];ws=s.ws;}
   if(a.acao==='criar_bloco'){
    if(!a.tipo_bloco)throw Error('Informe tipo_bloco.');const p=obj(a.propriedades),b={id:uid(),t:a.tipo_bloco,title:txt(a.titulo||'Novo bloco','o título',80)};
+   if(b.t==='grafico'||b.t==='kpi'){let source=ws.find(x=>x.t==='tabela');if(!source){source={id:uid(),t:'tabela',title:'Registros',rows:[]};ws.push(source);}b.src=source.id;}
    if(b.t==='tabela')b.rows=[];if(b.t==='check')b.items=[];if(b.t==='nota')b.text=String(p.text||'').slice(0,5000);
    if(b.t==='grafico'){b.kind=['bar','line','doughnut'].includes(p.kind)?p.kind:'bar';b.by=['c','m'].includes(p.by)?p.by:'c';}
    if(b.t==='kpi')b.op=['sum','count','avg'].includes(p.op)?p.op:'sum';if(p.src)b.src=String(p.src).slice(0,40);
@@ -141,11 +144,11 @@ function registerWriteTools(server,ctx){
   const row=['adicionar_linha','editar_linha','excluir_linha'].includes(a.acao);if(row&&b.t!=='tabela')throw Error('A operação exige um bloco tabela.');if(!row&&b.t!=='check')throw Error('A operação exige um bloco checklist.');
   const key=row?'rows':'items';if(!Array.isArray(b[key]))b[key]=[];
   if(a.acao==='adicionar_linha'){const x={id:uid(),d:txt(a.descricao,'a descrição',120),c:String(a.categoria||'').slice(0,80),v:num(a.valor??0,'valor'),m:month.parse(a.mes||new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'}).format(new Date()))};b.rows.push(x);return{acao:'linha_adicionada',linha:x};}
-  if(a.acao==='adicionar_item'){const x={id:uid(),text:txt(a.descricao,'o texto',180),done:Boolean(a.concluido)};b.items.push(x);return{acao:'item_adicionado',item:x};}
+  if(a.acao==='adicionar_item'){const x={id:uid(),t:txt(a.descricao,'o texto',180),x:Boolean(a.concluido)};b.items.push(x);return{acao:'item_adicionado',item:x};}
   const i=b[key].findIndex(x=>x.id===a.item_id);if(i<0)throw Error('Linha ou item não encontrado.');
   if(a.acao==='excluir_linha'||a.acao==='excluir_item'){b[key].splice(i,1);return{acao:'conteudo_excluido',id:a.item_id};}
-  const x=b[key][i];if(a.descricao!==undefined){if(row)x.d=txt(a.descricao,'a descrição',120);else x.text=txt(a.descricao,'o texto',180);}
-  if(row&&a.categoria!==undefined)x.c=String(a.categoria).slice(0,80);if(row&&a.valor!==undefined)x.v=num(a.valor,'valor');if(row&&a.mes!==undefined)x.m=month.parse(a.mes);if(!row&&a.concluido!==undefined)x.done=Boolean(a.concluido);
+  const x=b[key][i];if(a.descricao!==undefined){if(row)x.d=txt(a.descricao,'a descrição',120);else x.t=txt(a.descricao,'o texto',180);}
+  if(row&&a.categoria!==undefined)x.c=String(a.categoria).slice(0,80);if(row&&a.valor!==undefined)x.v=num(a.valor,'valor');if(row&&a.mes!==undefined)x.m=month.parse(a.mes);if(!row&&a.concluido!==undefined)x.x=Boolean(a.concluido);
   return{acao:'conteudo_atualizado',item:x};
  }));
 }
