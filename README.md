@@ -2,7 +2,7 @@
 
 Conecte sua conta do **Nosso Caixa** a um assistente compatível com MCP, como o ChatGPT ou o Claude, para consultar suas informações financeiras em linguagem natural.
 
-A integração é **somente leitura**: ela permite consultar dados, mas não cria, edita ou exclui lançamentos.
+A integração oferece **leitura e escrita**: além de consultar, a IA pode criar, editar e excluir registros financeiros e gerenciar blocos e seções do painel, sempre na conta autenticada.
 
 ## Endereço do serviço
 
@@ -30,6 +30,13 @@ O assistente poderá utilizar estas consultas:
 | `listar_amortizacoes` | Amortizações registradas, por mês ou no período completo. |
 | `consultar_financiamento_apartamento` | Saldo devedor atual, valor da parcela, total de parcelas, parcelas pagas e restantes e total amortizado. |
 | `listar_parcelas_apartamento` | Histórico das parcelas pagas, quantidade paga e quantidade que ainda falta. Aceita filtro por mês. |
+| `consultar_painel` | Estrutura da página inicial, seções e blocos existentes. |
+| `criar_registro` | Cria pessoas, rendas, contas, faturas, cartões, caixinhas, metas, pagamentos e amortizações. |
+| `atualizar_registro` | Edita registros existentes pelo tipo e identificador. |
+| `excluir_registro` | Exclui registros; desfaz os efeitos de pagamentos e amortizações no financiamento. |
+| `atualizar_financiamento` | Atualiza os dados principais do financiamento do apartamento. |
+| `gerenciar_painel` | Cria, edita e remove seções e blocos (tabela, gráfico, indicador, checklist e nota). |
+| `gerenciar_conteudo_bloco` | Gerencia linhas de tabelas e itens de checklist. |
 
 ### Como informar o mês
 
@@ -68,7 +75,7 @@ Exemplos:
 ## Login e autorização
 
 - Cada pessoa deve entrar com seu próprio usuário do Nosso Caixa.
-- A integração consulta os dados associados à conta autenticada.
+- A integração consulta e altera somente os dados associados à conta autenticada.
 - A conta administrativa utiliza o conjunto de dados legado do casal.
 - O consentimento é apresentado antes de liberar as consultas.
 - A autorização pode ser revogada pelo endpoint de revogação da integração, quando disponibilizado na interface do cliente ou pelo fluxo OAuth.
@@ -79,20 +86,23 @@ Exemplos:
 
 - Comunicação protegida por HTTPS em produção.
 - Autenticação OAuth 2.1 com Authorization Code e PKCE S256.
-- Escopo solicitado: `finance:read`.
+- Escopos OAuth: `finance:read` e `finance:write`, apresentados no consentimento antes da autorização.
 - Tokens de acesso têm duração de 15 minutos.
 - Tokens de atualização têm duração de 30 dias e são rotacionados durante a renovação.
 - Tokens são armazenados no banco como hashes, não em texto puro.
 - O servidor usa o banco PostgreSQL/Neon do Nosso Caixa; não é necessário criar uma cópia dos dados.
-- As ferramentas MCP disponíveis são de consulta. Não há ferramentas para alterar movimentações financeiras.
+- As ferramentas de escrita exigem o escopo OAuth `finance:write` e consentimento explícito.
+- Cada alteração é limitada ao estado financeiro do usuário autenticado e usa controle de versão para evitar sobrescrever mudanças concorrentes.
+- Operações de pagamento e amortização atualizam o financiamento e revertem seus efeitos quando o registro é editado ou excluído.
+- A edição de layout afeta as seções e os blocos pessoais do painel, não o modelo global publicado para novas contas.
 
 O acesso deve ser autorizado apenas em clientes que você reconhece. Revogue a integração no cliente conectado se não quiser mais permitir consultas.
 
 ## Perguntas frequentes
 
-**A integração consegue movimentar meu dinheiro ou alterar lançamentos?**
+**A integração consegue alterar lançamentos e o painel?**
 
-Não. As ferramentas publicadas neste servidor são de consulta e não oferecem operações de escrita no financeiro.
+Sim. Depois de autorizar a permissão de escrita, a IA pode criar, editar e excluir registros financeiros, atualizar o financiamento, criar e organizar seções, blocos, tabelas, gráficos, indicadores, notas e checklists. Ela não movimenta dinheiro em bancos; altera somente os dados registrados no Nosso Caixa.
 
 **Preciso criar uma API key ou Client Secret?**
 
@@ -104,7 +114,7 @@ Não. A integração utiliza o banco PostgreSQL/Neon já utilizado pelo Nosso Ca
 
 **O assistente terá acesso aos dados de outras pessoas?**
 
-A consulta é vinculada à identidade autenticada. Usuários comuns consultam o próprio conjunto de dados; a conta administrativa utiliza o conjunto legado do casal.
+A leitura e a escrita são vinculadas à identidade autenticada. Usuários comuns acessam o próprio conjunto de dados; a conta administrativa utiliza o conjunto legado do casal.
 
 **Por que não consigo conectar?**
 
