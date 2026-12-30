@@ -271,15 +271,8 @@ module.exports = async (req, res) => {
     console.error('Falha ao validar token OAuth MCP.');
     return res.status(500).json({ erro: 'Falha ao validar autenticação MCP.' });
   }
-  // A descoberta das ferramentas é pública; a execução de cada ferramenta exige OAuth.
-  const method = req.body && req.body.method;
-  if (!ownerId && !['initialize','notifications/initialized','tools/list','ping','tools/call'].includes(method)) {
-    try {
-      const metadata = require('./_oauth').baseUrl() + '/.well-known/oauth-protected-resource';
-      res.setHeader('WWW-Authenticate', 'Bearer resource_metadata="' + metadata + '", scope="finance:read finance:write"');
-    } catch (e) {}
-    return res.status(401).json({ erro: 'Autorização OAuth necessária.' });
-  }
+  // A descoberta MCP (initialize/tools/list) permanece pública.
+  // A autorização é exigida dentro de cada ferramenta, antes de acessar dados ou gravar alterações.
   const server = createServer(ownerId);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on('close', () => { transport.close(); server.close(); });
