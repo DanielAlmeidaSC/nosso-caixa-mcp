@@ -37,6 +37,8 @@ function normalize(type,input,d,creating){
   if('desc'in o)o.desc=txt(o.desc,'a descrição');
   for(const k of ['val','goal','saved','target'])if(k in o)o[k]=num(o[k],k);
   if('day'in o)o.day=Math.max(1,Math.min(31,Math.trunc(num(o.day,'dia'))));
+  if('closeDay'in o)o.closeDay=Math.max(1,Math.min(31,Math.trunc(num(o.closeDay,'dia de fechamento'))));
+  if('date'in o){if(typeof o.date!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(o.date)||!Number.isFinite(Date.parse(o.date+'T12:00:00Z')))throw Error('Informe uma data válida no formato AAAA-MM-DD.');}
   if('ym'in o)o.ym=month.parse(o.ym);
   if('rec'in o)o.rec=Boolean(o.rec);
   if('dec'in o)o.dec=Boolean(o.dec);
@@ -45,13 +47,15 @@ function normalize(type,input,d,creating){
   if('paid'in o)o.paid=obj(o.paid);
   if('pid'in o&&!arr(d,'people').some(x=>x.id===o.pid))throw Error('Pessoa vinculada não encontrada.');
   if('cid'in o&&!arr(d,'cartoes').some(x=>x.id===o.cid))throw Error('Cartão não encontrado.');
+  if(type==='cartoes'&&o.closeDay===undefined&&creating)o.closeDay=25;
   if('bid'in o&&o.bid&&!arr(d,'boxes').some(x=>x.id===o.bid))throw Error('Caixinha vinculada não encontrada.');
   if(creating){
-    const required={people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name'],contas:['name','val','day','ym'],metas:['name','target','ym'],card:['cid','ym','val'],pays:['ym','val'],amorts:['ym','val']}[type]||[];
+    const required={people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name'],contas:['name','val','day','ym'],metas:['name','target','ym'],card:['cid','ym','val'],cardTx:['cid','date','desc','val'],pays:['ym','val'],amorts:['ym','val']}[type]||[];
     for(const k of required)if(o[k]===undefined||o[k]===null||o[k]==='')throw Error('Campo obrigatório: '+k+'.');
     if(type==='incomes')o.desc=txt(o.desc,'a descrição');
     if(type==='contas'){o.day=Math.max(1,Math.min(31,Math.trunc(num(o.day||1,'dia'))));o.rec=Boolean(o.rec);o.paid={};}
     if(['card','pays','amorts','metas'].includes(type))o.ym=month.parse(o.ym);
+    if(type==='cardTx'){o.date=String(o.date);o.ym=invoiceMonth(d,o.cid,o.date);}
     if(type==='pays'){o.dec=Boolean(o.dec);o.abate=Boolean(o.abate);}
     if(type==='boxes'){o.goal=num(o.goal,'meta');o.saved=num(o.saved,'guardado');}
   }
@@ -60,6 +64,8 @@ function normalize(type,input,d,creating){
 }
 function payEffect(a,p,dir){if(p.dec)a.restantes=Math.max(0,Number(a.restantes||0)+dir);if(p.abate)a.divida=Math.max(0,Number(a.divida||0)+dir*Number(p.val||0));}
 function amortEffect(a,p,dir){a.divida=Math.max(0,Number(a.divida||0)+dir*Number(p.val||0));a.amort=Math.max(0,Number(a.amort||0)-dir*Number(p.val||0));}
+function invoiceMonth(d,cid,date){const card=arr(d,'cartoes').find(c=>c.id===cid);if(!card)throw Error('Cartão não encontrado.');const close=Math.max(1,Math.min(31,Math.trunc(Number(card.closeDay)||25)));const [y,m,day]=date.split('-').map(Number);const base=new Date(Date.UTC(y,m-1+(day>close?2:1),1));return base.getUTCFullYear()+'-'+String(base.getUTCMonth()+1).padStart(2,'0');}
+function adjustInvoice(d,cid,ym,delta){const list=arr(d,'card');let f=list.find(x=>x.cid===cid&&x.ym===ym);if(!f){if(delta<=0)return;f={id:uid(),cid,ym,val:0};list.push(f);}f.val=Math.max(0,Number(f.val||0)+delta);}
 
 function registerWriteTools(server,ctx){
  const owner=ctx&&ctx.ownerId, scopes=ctx&&ctx.scopes||[];
@@ -77,10 +83,40 @@ function registerWriteTools(server,ctx){
  },({tipo,dados})=>mutate(owner,d=>{
   const row=normalize(tipo,obj(dados),d,true);row.id=uid();
   if(tipo==='card'){const list=arr(d,'card'),old=list.find(x=>x.cid===row.cid&&x.ym===row.ym);if(old){old.val=row.val;return{acao:'fatura_atualizada',registro:old};}list.push(row);}
+  else if(tipo==='cardTx'){arr(d,'cardTx').push(row);adjustInvoice(d,row.cid,row.ym,row.val);}
   else arr(d,tipo).push(row);
   if(tipo==='pays')payEffect(aptOf(d),row,-1);
   if(tipo==='amorts')amortEffect(aptOf(d),row,-1);
   return{acao:'criado',tipo,registro:row};
+ }));
+ tool('registrar_transacao_cartao','Registra uma compra ou transação no cartão. Informe o cartão, a data real da compra, a descrição e o valor. O mês da fatura é calculado pelo dia de fechamento configurado no cartão e o valor é somado automaticamente à fatura correspondente. A operação é idempotente apenas por novo ID; não repita a chamada para a mesma compra.',{
+  cartao_id:z.string().min(1).max(40),data:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),descricao:z.string().min(1).max(160),valor:z.number().positive().max(1e12)
+ },({cartao_id,data,descricao,valor})=>mutate(owner,d=>{
+  const row=normalize('cardTx',{cid:cartao_id,date:data,desc:descricao,val:valor},d,true);row.id=uid();
+  arr(d,'cardTx').push(row);adjustInvoice(d,row.cid,row.ym,row.val);
+  return{acao:'transacao_registrada',transacao:{id:row.id,cartao:(arr(d,'cartoes').find(c=>c.id===row.cid)||{}).name,descricao:row.desc,data:row.date,valor:row.val,fatura_mes:row.ym},fatura:{mes:row.ym,valor:arr(d,'card').find(c=>c.cid===row.cid&&c.ym===row.ym)?.val||0}};
+ }));
+ tool('listar_transacoes_cartao','Lista transações do extrato, com filtro opcional por cartão e período. Retorna também o mês de fatura calculado.',{
+  cartao_id:z.string().optional(),mes:z.string().regex(/^\\d{4}-\\d{2}$/).optional()
+ },({cartao_id,mes})=>mutate(owner,d=>{
+  const rows=arr(d,'cardTx').filter(x=>(!cartao_id||x.cid===cartao_id)&&(!mes||x.ym===mes)).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  return{quantidade:rows.length,total:rows.reduce((t,x)=>t+Number(x.val||0),0),transacoes:rows.map(x=>({id:x.id,cartao:(arr(d,'cartoes').find(c=>c.id===x.cid)||{}).name||'Cartão não identificado',descricao:x.desc,data:x.date,valor:Number(x.val||0),mes_fatura:x.ym}))};
+ }));
+ tool('editar_transacao_cartao','Edita uma transação existente e recalcula automaticamente os valores das faturas antiga e nova.',{
+  id:z.string().min(1).max(40),cartao_id:z.string().min(1).max(40).optional(),data:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),descricao:z.string().min(1).max(160).optional(),valor:z.number().positive().max(1e12).optional()
+ },a=>mutate(owner,d=>{
+  const rows=arr(d,'cardTx'),i=rows.findIndex(x=>x.id===a.id);if(i<0)throw Error('Transação não encontrada.');
+  const old=rows[i],next={...old,cid:a.cartao_id||old.cid,date:a.data||old.date,desc:a.descricao||old.desc,val:a.valor===undefined?old.val:num(a.valor,'valor')};
+  next.ym=invoiceMonth(d,next.cid,next.date);
+  adjustInvoice(d,old.cid,old.ym,-Number(old.val||0));rows[i]=next;adjustInvoice(d,next.cid,next.ym,Number(next.val||0));
+  return{acao:'transacao_atualizada',transacao:{id:next.id,cartao:(arr(d,'cartoes').find(c=>c.id===next.cid)||{}).name,descricao:next.desc,data:next.date,valor:next.val,mes_fatura:next.ym}};
+ }));
+ tool('excluir_transacao_cartao','Exclui uma transação do extrato e subtrai seu valor da fatura correspondente.',{
+  id:z.string().min(1).max(40)
+ },({id})=>mutate(owner,d=>{
+  const rows=arr(d,'cardTx'),i=rows.findIndex(x=>x.id===id);if(i<0)throw Error('Transação não encontrada.');
+  const [old]=rows.splice(i,1);adjustInvoice(d,old.cid,old.ym,-Number(old.val||0));
+  return{acao:'transacao_excluida',id,valor_removido:Number(old.val||0),mes_fatura:old.ym};
  }));
  tool('atualizar_fatura','Altera o valor de uma fatura de cartão já cadastrada no painel do usuário autenticado. Primeiro use listar_faturas para localizar a fatura e obter seu id. Informe o id exato e o novo valor em reais. Não cria outra fatura e não altera faturas de outros usuários.',{
   id:z.string().min(1).max(40).describe('ID exato retornado por listar_faturas.'),
