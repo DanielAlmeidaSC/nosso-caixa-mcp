@@ -98,10 +98,12 @@ function registerWriteTools(server,ctx){
  }));
  tool('listar_transacoes_cartao','Lista transações do extrato, com filtro opcional por cartão e período. Retorna também o mês de fatura calculado.',{
   cartao_id:z.string().optional(),mes:z.string().regex(/^\\d{4}-\\d{2}$/).optional()
- },({cartao_id,mes})=>mutate(owner,d=>{
-  const rows=arr(d,'cardTx').filter(x=>(!cartao_id||x.cid===cartao_id)&&(!mes||x.ym===mes)).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
-  return{quantidade:rows.length,total:rows.reduce((t,x)=>t+Number(x.val||0),0),transacoes:rows.map(x=>({id:x.id,cartao:(arr(d,'cartoes').find(c=>c.id===x.cid)||{}).name||'Cartão não identificado',descricao:x.desc,data:x.date,valor:Number(x.val||0),mes_fatura:x.ym}))};
- }));
+ },async ({cartao_id,mes})=>{
+  await init();const rows=await db()`select dados from estado where id=${owner} limit 1`;
+  const d=rows.length?obj(rows[0].dados):{};
+  const items=arr(d,'cardTx').filter(x=>(!cartao_id||x.cid===cartao_id)&&(!mes||x.ym===mes)).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  return{quantidade:items.length,total:items.reduce((t,x)=>t+Number(x.val||0),0),transacoes:items.map(x=>({id:x.id,cartao:(arr(d,'cartoes').find(c=>c.id===x.cid)||{}).name||'Cartão não identificado',descricao:x.desc,data:x.date,valor:Number(x.val||0),mes_fatura:x.ym}))};
+ });
  tool('editar_transacao_cartao','Edita uma transação existente e recalcula automaticamente os valores das faturas antiga e nova.',{
   id:z.string().min(1).max(40),cartao_id:z.string().min(1).max(40).optional(),data:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),descricao:z.string().min(1).max(160).optional(),valor:z.number().positive().max(1e12).optional()
  },a=>mutate(owner,d=>{
