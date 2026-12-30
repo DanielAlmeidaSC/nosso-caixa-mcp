@@ -110,7 +110,8 @@ function apartmentSummary(data) {
   };
 }
 
-function addTool(server, name, description, schema, ownerId, handler) {
+function addTool(server, name, description, schema, authContext, handler) {
+  const ownerId = authContext && authContext.ownerId;
   server.registerTool(name, {
     description,
     inputSchema: schema,
