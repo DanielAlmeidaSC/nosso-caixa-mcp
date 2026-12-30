@@ -183,13 +183,28 @@ function createServer(authContext) {
     });
 
   addTool(server, 'listar_faturas',
-    'Lista os valores de faturas de cartão cadastrados para um mês.',
+    'Lista faturas de cartão. Quando o usuário mencionar um mês ou vencimento específico, informe obrigatoriamente mes no formato AAAA-MM (por exemplo, janeiro de 2027 = 2027-01). Quando mes for omitido, retorna todas as faturas cadastradas, sem limitar silenciosamente ao mês atual.',
     { mes: monthSchema.optional() },
     authContext,
     (data, args) => {
-      const mes = args.mes || currentMonth();
-      const faturas = cardBills(data, mes);
-      return { mes, total: sum(faturas, 'valor'), faturas };
+      const mes = args.mes || null;
+      const faturas = (data.card || [])
+        .filter((item) => !mes || String(item.ym || '').slice(0, 7) === mes)
+        .map((item) => {
+          const card = (data.cartoes || []).find((c) => c.id === item.cid);
+          return {
+            cartao: card ? card.name : 'Cartão não identificado',
+            mes: String(item.ym || '').slice(0, 7) || null,
+            valor: money(item.val)
+          };
+        })
+        .sort((a, b) => String(a.mes || '').localeCompare(String(b.mes || '')) || a.cartao.localeCompare(b.cartao, 'pt-BR'));
+      return {
+        mes,
+        total: sum(faturas, 'valor'),
+        quantidade: faturas.length,
+        faturas
+      };
     });
 
   addTool(server, 'listar_caixinhas',
