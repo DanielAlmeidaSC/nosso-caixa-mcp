@@ -275,6 +275,12 @@ module.exports = async (req, res) => {
   // A autorização é exigida dentro de cada ferramenta, antes de acessar dados ou gravar alterações.
   // Compatibilidade com clientes MCP que enviam Accept: */* ou um único media type.
   // O SDK v1 valida explicitamente application/json e text/event-stream.
+  // A Vercel já desserializa corpos JSON para objetos em req.body.
+  // Se o cliente/proxy enviar um Content-Type não reconhecido, normalizamos
+  // somente quando há um objeto JSON efetivamente disponível.
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+    req.headers['content-type'] = 'application/json';
+  }
   const accepted = String(req.headers.accept || '');
   if (!accepted.includes('application/json') || !accepted.includes('text/event-stream')) {
     req.headers.accept = [accepted, 'application/json', 'text/event-stream'].filter(Boolean).join(', ');
