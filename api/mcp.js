@@ -4,6 +4,7 @@ const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/ser
 const { z } = require('zod');
 const { db, init } = require('./_lib');
 const { hash, resourceUri } = require('./_oauth');
+const { registerWriteTools } = require('./_write');
 
 const money = (v) => Number(v || 0);
 const currentMonth = () => new Intl.DateTimeFormat('en-CA', {
@@ -16,14 +17,14 @@ async function authorized(req) {
   const supplied = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!/^[A-Za-z0-9_-]{40,100}$/.test(supplied)) return null;
   await init();
-  const rows = await db()`select t.user_id from mcp_oauth_access_tokens t
+  const rows = await db()`select t.user_id, t.scope from mcp_oauth_access_tokens t
     left join usuarios u on u.id=t.user_id
     where t.token_hash=${hash(supplied)} and t.resource=${resourceUri()}
-      and t.scope='finance:read' and t.revoked_at is null and t.expires_at > now()
+      and t.scope like '%finance:read%' and t.revoked_at is null and t.expires_at > now()
       and (t.user_id='admin' or (u.id is not null and u.ativo=true))
     limit 1`;
   if (!rows.length) return null;
-  return rows[0].user_id === 'admin' ? 'casal' : 'u:' + rows[0].user_id;
+  return { ownerId: rows[0].user_id === 'admin' ? 'casal' : 'u:' + rows[0].user_id, scopes: String(rows[0].scope || '').split(/\s+/).filter(Boolean) };
 }
 
 async function loadData(ownerId) {
@@ -142,7 +143,8 @@ function addTool(server, name, description, schema, ownerId, handler) {
   });
 }
 
-function createServer(ownerId) {
+function createServer(authContext) {
+  const ownerId = authContext && authContext.ownerId;
   const server = new McpServer({ name: 'nosso-caixa', version: '1.0.0' });
 
   addTool(server, 'resumo_financeiro',
@@ -246,6 +248,12 @@ function createServer(ownerId) {
       };
     });
 
+  addTool(server, 'consultar_painel',
+    'Lista a estrutura da página inicial e das seções do painel, incluindo os tipos e títulos dos blocos.',
+    {}, authContext,
+    (data) => ({ pagina_inicial: data.cfg && Array.isArray(data.cfg.homeWs) ? data.cfg.homeWs : [], secoes: data.cfg && Array.isArray(data.cfg.secs) ? data.cfg.secs : [] }));
+
+  registerWriteTools(server, authContext);
   return server;
 }
 
