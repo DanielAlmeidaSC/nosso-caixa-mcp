@@ -1,0 +1,152 @@
+// Operações de escrita do MCP, isoladas por usuário e com controle otimista de versão.
+const crypto = require('crypto');
+const { db, init } = require('./_lib');
+const { z } = require('zod');
+const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use AAAA-MM.');
+const uid = () => crypto.randomUUID();
+const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const arr = (d,k) => { if(!Array.isArray(d[k])) d[k]=[]; return d[k]; };
+const txt = (v,k,max=160) => { if(typeof v!=='string'||!v.trim()||v.trim().length>max) throw Error('Informe '+k+' (até '+max+' caracteres).'); return v.trim(); };
+const num = (v,k) => { const n=Number(v); if(!Number.isFinite(n)||n<0||n>1e12) throw Error('Valor inválido: '+k+'.'); return n; };
+const aptOf = d => { if(!d.apt||typeof d.apt!=='object') d.apt={parcela:0,divida:0,restantes:0,total:0,amort:0}; return d.apt; };
+
+async function mutate(ownerId, fn) {
+  await init(); const sql=db();
+  const rows=await sql\`select dados,versao from estado where id=\${ownerId} limit 1\`;
+  const data=rows.length?obj(rows[0].dados):{};
+  const result=fn(data), json=JSON.stringify(data);
+  if(Buffer.byteLength(json)>2*1024*1024) throw Error('Os dados excedem o limite permitido.');
+  if(!rows.length){
+    const r=await sql\`insert into estado(id,dados,versao) values(\${ownerId},\${json}::jsonb,1) on conflict(id) do nothing returning versao\`;
+    if(!r.length) throw Error('Os dados mudaram em outra operação. Consulte novamente e tente de novo.');
+  } else {
+    const r=await sql\`update estado set dados=\${json}::jsonb,versao=versao+1,atualizado_em=now() where id=\${ownerId} and versao=\${rows[0].versao} returning versao\`;
+    if(!r.length) throw Error('Os dados mudaram em outra operação. Consulte novamente e tente de novo.');
+  }
+  return result;
+}
+const schemaFields={
+ people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name'],
+ contas:['name','cat','val','day','rec','ym','paid'],metas:['name','target','ym','bid'],
+ card:['cid','ym','val'],pays:['ym','val','dec','abate'],amorts:['ym','val']
+};
+function normalize(type,input,d,creating){
+  const allowed=schemaFields[type]; if(!allowed)throw Error('Tipo de registro não permitido.');
+  const o={}; for(const k of allowed)if(Object.prototype.hasOwnProperty.call(input,k))o[k]=input[k];
+  if('name'in o)o.name=txt(o.name,'o nome');
+  if('desc'in o)o.desc=txt(o.desc,'a descrição');
+  for(const k of ['val','goal','saved','target'])if(k in o)o[k]=num(o[k],k);
+  if('day'in o)o.day=Math.max(1,Math.min(31,Math.trunc(num(o.day,'dia'))));
+  if('ym'in o)o.ym=month.parse(o.ym);
+  if('rec'in o)o.rec=Boolean(o.rec);
+  if('dec'in o)o.dec=Boolean(o.dec);
+  if('abate'in o)o.abate=Boolean(o.abate);
+  if('cat'in o)o.cat=String(o.cat||'Sem categoria').slice(0,80);
+  if('paid'in o)o.paid=obj(o.paid);
+  if('pid'in o&&!arr(d,'people').some(x=>x.id===o.pid))throw Error('Pessoa vinculada não encontrada.');
+  if('cid'in o&&!arr(d,'cartoes').some(x=>x.id===o.cid))throw Error('Cartão não encontrado.');
+  if('bid'in o&&o.bid&&!arr(d,'boxes').some(x=>x.id===o.bid))throw Error('Caixinha vinculada não encontrada.');
+  if(creating){
+    if(type==='incomes')o.desc=txt(o.desc,'a descrição');
+    if(type==='contas'){o.day=Math.max(1,Math.min(31,Math.trunc(num(o.day||1,'dia'))));o.rec=Boolean(o.rec);o.paid={};}
+    if(['card','pays','amorts','metas'].includes(type))o.ym=month.parse(o.ym);
+    if(type==='pays'){o.dec=Boolean(o.dec);o.abate=Boolean(o.abate);}
+    if(type==='boxes'){o.goal=num(o.goal,'meta');o.saved=num(o.saved,'guardado');}
+  }
+  if(!Object.keys(o).length)throw Error('Informe campos válidos para alterar.');
+  return o;
+}
+function payEffect(a,p,dir){if(p.dec)a.restantes=Math.max(0,Number(a.restantes||0)+dir);if(p.abate)a.divida=Math.max(0,Number(a.divida||0)+dir*Number(p.val||0));}
+function amortEffect(a,p,dir){a.divida=Math.max(0,Number(a.divida||0)+dir*Number(p.val||0));a.amort=Math.max(0,Number(a.amort||0)-dir*Number(p.val||0));}
+
+function registerWriteTools(server,ctx){
+ const owner=ctx&&ctx.ownerId, scopes=ctx&&ctx.scopes||[];
+ const tool=(name,description,inputSchema,handler)=>server.registerTool(name,{
+  description,inputSchema,annotations:{readOnlyHint:false,destructiveHint:false},
+  securitySchemes:[{type:'oauth2',scopes:['finance:write']}],_meta:{securitySchemes:[{type:'oauth2',scopes:['finance:write']}]}
+ },async args=>{
+  if(!owner||!scopes.includes('finance:write'))return{isError:true,content:[{type:'text',text:'Permissão de escrita não autorizada. Reconecte e aprove a permissão de alteração.'}]};
+  try{return{content:[{type:'text',text:JSON.stringify(await handler(args),null,2)}]};}
+  catch(e){console.error('Falha em escrita MCP:',e.message);return{isError:true,content:[{type:'text',text:e.message||'Não foi possível salvar.'}]};}
+ });
+
+ tool('criar_registro','Cria rendas, contas, faturas, cartões, pessoas, caixinhas, metas, pagamentos e amortizações no painel autenticado.',{
+  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),dados:z.record(z.unknown())
+ },({tipo,dados})=>mutate(owner,d=>{
+  const row=normalize(tipo,obj(dados),d,true);row.id=uid();
+  if(tipo==='card'){const list=arr(d,'card'),old=list.find(x=>x.cid===row.cid&&x.ym===row.ym);if(old){old.val=row.val;return{acao:'fatura_atualizada',registro:old};}list.push(row);}
+  else arr(d,tipo).push(row);
+  if(tipo==='pays')payEffect(aptOf(d),row,-1);
+  if(tipo==='amorts')amortEffect(aptOf(d),row,-1);
+  return{acao:'criado',tipo,registro:row};
+ }));
+ tool('atualizar_registro','Edita um registro existente por tipo e ID. Pagamentos e amortizações ajustam o financiamento automaticamente.',{
+  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),id:z.string().min(1).max(40),dados:z.record(z.unknown())
+ },({tipo,id,dados})=>mutate(owner,d=>{
+  const list=arr(d,tipo),i=list.findIndex(x=>x.id===id);if(i<0)throw Error('Registro não encontrado.');
+  const old={...list[i]},next={...old,...normalize(tipo,obj(dados),d,false),id:old.id};
+  if(tipo==='pays'){const a=aptOf(d);payEffect(a,old,1);payEffect(a,next,-1);}
+  if(tipo==='amorts'){const a=aptOf(d);amortEffect(a,old,1);amortEffect(a,next,-1);}
+  list[i]=next;return{acao:'atualizado',tipo,registro:next};
+ }));
+ tool('excluir_registro','Exclui um registro por tipo e ID. Desfaz automaticamente o impacto de pagamentos e amortizações no financiamento.',{
+  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),id:z.string().min(1).max(40)
+ },({tipo,id})=>mutate(owner,d=>{
+  const list=arr(d,tipo),i=list.findIndex(x=>x.id===id);if(i<0)throw Error('Registro não encontrado.');
+  const [old]=list.splice(i,1);if(tipo==='pays')payEffect(aptOf(d),old,1);if(tipo==='amorts')amortEffect(aptOf(d),old,1);
+  return{acao:'excluido',tipo,id};
+ }));
+ tool('atualizar_financiamento','Atualiza parcela, saldo devedor, parcelas restantes, total de parcelas, total amortizado e mês de início do financiamento.',{
+  dados:z.object({parcela:z.number().nonnegative().optional(),divida:z.number().nonnegative().optional(),restantes:z.number().int().nonnegative().optional(),total:z.number().int().nonnegative().optional(),amort:z.number().nonnegative().optional(),inicio:month.optional()})
+ },({dados})=>mutate(owner,d=>{const a=aptOf(d);Object.assign(a,dados);if(a.total!==undefined&&a.restantes!==undefined&&a.restantes>a.total)throw Error('Parcelas restantes não podem superar o total.');return{acao:'financiamento_atualizado',financiamento:a};}));
+
+ tool('gerenciar_painel','Cria, edita e remove seções e blocos no painel pessoal. Tipos de bloco: tabela, grafico, kpi, check e nota. Sem section_id, atua na página inicial.',{
+  acao:z.enum(['criar_secao','editar_secao','excluir_secao','criar_bloco','editar_bloco','excluir_bloco']),
+  section_id:z.string().optional(),block_id:z.string().optional(),nome:z.string().optional(),icone:z.string().optional(),
+  tipo_bloco:z.enum(['tabela','grafico','kpi','check','nota']).optional(),titulo:z.string().optional(),propriedades:z.record(z.unknown()).optional()
+ },a=>mutate(owner,d=>{
+  if(!d.cfg||typeof d.cfg!=='object')d.cfg={};if(!Array.isArray(d.cfg.secs))d.cfg.secs=[];if(!Array.isArray(d.cfg.homeWs))d.cfg.homeWs=[];
+  const secs=d.cfg.secs;
+  if(a.acao==='criar_secao'){const s={id:uid(),name:txt(a.nome,'o nome da seção',80),icon:String(a.icone||'◇').slice(0,8),ws:[]};secs.push(s);return{acao:'secao_criada',secao:s};}
+  if(a.acao==='editar_secao'||a.acao==='excluir_secao'){
+   const i=secs.findIndex(s=>s.id===a.section_id);if(i<0)throw Error('Seção não encontrada.');
+   if(a.acao==='excluir_secao'){secs.splice(i,1);return{acao:'secao_excluida',id:a.section_id};}
+   if(a.nome!==undefined)secs[i].name=txt(a.nome,'o nome',80);if(a.icone!==undefined)secs[i].icon=String(a.icone).slice(0,8);return{acao:'secao_atualizada',secao:secs[i]};
+  }
+  let ws=d.cfg.homeWs;if(a.section_id){const s=secs.find(x=>x.id===a.section_id);if(!s)throw Error('Seção não encontrada.');if(!Array.isArray(s.ws))s.ws=[];ws=s.ws;}
+  if(a.acao==='criar_bloco'){
+   if(!a.tipo_bloco)throw Error('Informe tipo_bloco.');const p=obj(a.propriedades),b={id:uid(),t:a.tipo_bloco,title:txt(a.titulo||'Novo bloco','o título',80)};
+   if(b.t==='tabela')b.rows=[];if(b.t==='check')b.items=[];if(b.t==='nota')b.text=String(p.text||'').slice(0,5000);
+   if(b.t==='grafico'){b.kind=['bar','line','doughnut'].includes(p.kind)?p.kind:'bar';b.by=['c','m'].includes(p.by)?p.by:'c';}
+   if(b.t==='kpi')b.op=['sum','count','avg'].includes(p.op)?p.op:'sum';if(p.src)b.src=String(p.src).slice(0,40);
+   ws.push(b);return{acao:'bloco_criado',bloco:b,local:a.section_id?'secao':'inicio'};
+  }
+  const i=ws.findIndex(b=>b.id===a.block_id);if(i<0)throw Error('Bloco não encontrado.');
+  if(a.acao==='excluir_bloco'){ws.splice(i,1);return{acao:'bloco_excluido',id:a.block_id};}
+  const b=ws[i],p=obj(a.propriedades);if(a.titulo!==undefined)b.title=txt(a.titulo,'o título',80);
+  if(b.t==='nota'&&p.text!==undefined)b.text=String(p.text).slice(0,5000);
+  if(p.src!==undefined)b.src=String(p.src).slice(0,40);
+  if(b.t==='grafico'){if(['bar','line','doughnut'].includes(p.kind))b.kind=p.kind;if(['c','m'].includes(p.by))b.by=p.by;}
+  if(b.t==='kpi'&&['sum','count','avg'].includes(p.op))b.op=p.op;
+  return{acao:'bloco_atualizado',bloco:b};
+ }));
+
+ tool('gerenciar_conteudo_bloco','Adiciona, edita e remove linhas de tabelas e itens de checklist em blocos existentes.',{
+  acao:z.enum(['adicionar_linha','editar_linha','excluir_linha','adicionar_item','editar_item','excluir_item']),
+  section_id:z.string().optional(),block_id:z.string().min(1),item_id:z.string().optional(),
+  descricao:z.string().optional(),categoria:z.string().optional(),valor:z.number().nonnegative().optional(),mes:month.optional(),concluido:z.boolean().optional()
+ },a=>mutate(owner,d=>{
+  const sec=a.section_id?(d.cfg?.secs||[]).find(s=>s.id===a.section_id):null;if(a.section_id&&!sec)throw Error('Seção não encontrada.');
+  const ws=sec?(sec.ws||[]):(d.cfg?.homeWs||[]),b=ws.find(x=>x.id===a.block_id);if(!b)throw Error('Bloco não encontrado.');
+  const row=['adicionar_linha','editar_linha','excluir_linha'].includes(a.acao);if(row&&b.t!=='tabela')throw Error('A operação exige um bloco tabela.');if(!row&&b.t!=='check')throw Error('A operação exige um bloco checklist.');
+  const key=row?'rows':'items';if(!Array.isArray(b[key]))b[key]=[];
+  if(a.acao==='adicionar_linha'){const x={id:uid(),d:txt(a.descricao,'a descrição',120),c:String(a.categoria||'').slice(0,80),v:num(a.valor??0,'valor'),m:month.parse(a.mes||new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'}).format(new Date()))};b.rows.push(x);return{acao:'linha_adicionada',linha:x};}
+  if(a.acao==='adicionar_item'){const x={id:uid(),text:txt(a.descricao,'o texto',180),done:Boolean(a.concluido)};b.items.push(x);return{acao:'item_adicionado',item:x};}
+  const i=b[key].findIndex(x=>x.id===a.item_id);if(i<0)throw Error('Linha ou item não encontrado.');
+  if(a.acao==='excluir_linha'||a.acao==='excluir_item'){b[key].splice(i,1);return{acao:'conteudo_excluido',id:a.item_id};}
+  const x=b[key][i];if(a.descricao!==undefined){if(row)x.d=txt(a.descricao,'a descrição',120);else x.text=txt(a.descricao,'o texto',180);}
+  if(row&&a.categoria!==undefined)x.c=String(a.categoria).slice(0,80);if(row&&a.valor!==undefined)x.v=num(a.valor,'valor');if(row&&a.mes!==undefined)x.m=month.parse(a.mes);if(!row&&a.concluido!==undefined)x.done=Boolean(a.concluido);
+  return{acao:'conteudo_atualizado',item:x};
+ }));
+}
+module.exports={registerWriteTools};
