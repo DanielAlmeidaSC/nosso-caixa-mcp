@@ -150,13 +150,13 @@ function createServer(authContext) {
   addTool(server, 'resumo_financeiro',
     'Retorna renda, contas, faturas, compromissos e saldo estimado de um mês. Não altera dados.',
     { mes: monthSchema.optional() },
-    ownerId,
+    authContext,
     (data, args) => monthSummary(data, args.mes || currentMonth()));
 
   addTool(server, 'comparar_meses',
     'Compara os principais totais financeiros de dois meses no formato AAAA-MM.',
     { mes_anterior: monthSchema, mes_atual: monthSchema },
-    ownerId,
+    authContext,
     (data, args) => ({
       anterior: monthSummary(data, args.mes_anterior),
       atual: monthSummary(data, args.mes_atual),
@@ -168,13 +168,13 @@ function createServer(authContext) {
   addTool(server, 'listar_rendas',
     'Lista as fontes de renda e seus valores mensais cadastrados.',
     {},
-    ownerId,
+    authContext,
     (data) => ({ total_mensal: sum(incomeList(data), 'valor_mensal'), rendas: incomeList(data) }));
 
   addTool(server, 'listar_contas',
     'Lista as contas previstas para um mês, incluindo recorrência, vencimento e situação de pagamento.',
     { mes: monthSchema.optional() },
-    ownerId,
+    authContext,
     (data, args) => {
       const mes = args.mes || currentMonth();
       const contas = billsFor(data, mes);
@@ -184,7 +184,7 @@ function createServer(authContext) {
   addTool(server, 'listar_faturas',
     'Lista os valores de faturas de cartão cadastrados para um mês.',
     { mes: monthSchema.optional() },
-    ownerId,
+    authContext,
     (data, args) => {
       const mes = args.mes || currentMonth();
       const faturas = cardBills(data, mes);
@@ -194,7 +194,7 @@ function createServer(authContext) {
   addTool(server, 'listar_caixinhas',
     'Lista as caixinhas, valores guardados e metas de cada uma.',
     {},
-    ownerId,
+    authContext,
     (data) => {
       const caixinhas = (data.boxes || []).map((item) => ({
         nome: item.name || '', guardado: money(item.saved), meta: money(item.goal),
@@ -206,7 +206,7 @@ function createServer(authContext) {
   addTool(server, 'listar_metas',
     'Lista objetivos financeiros e seus prazos e caixinhas vinculadas.',
     {},
-    ownerId,
+    authContext,
     (data) => ({
       metas: (data.metas || []).map((item) => {
         const box = (data.boxes || []).find((b) => b.id === item.bid);
@@ -217,7 +217,7 @@ function createServer(authContext) {
   addTool(server, 'listar_amortizacoes',
     'Lista as amortizações registradas por mês e o total amortizado.',
     { mes: monthSchema.optional() },
-    ownerId,
+    authContext,
     (data, args) => {
       const rows = (data.amorts || []).filter((item) => !args.mes || item.ym === args.mes)
         .map((item) => ({ mes: item.ym, valor: money(item.val) }));
@@ -227,13 +227,13 @@ function createServer(authContext) {
   addTool(server, 'consultar_financiamento_apartamento',
     'Consulta saldo devedor atual, valor da parcela, total de parcelas, parcelas pagas e restantes e total amortizado do financiamento do apartamento.',
     {},
-    ownerId,
+    authContext,
     (data) => apartmentSummary(data));
 
   addTool(server, 'listar_parcelas_apartamento',
     'Lista as parcelas do apartamento já pagas e informa quantas ainda faltam. Pode filtrar o histórico por mês no formato AAAA-MM.',
     { mes: monthSchema.optional() },
-    ownerId,
+    authContext,
     (data, args) => {
       const resumo = apartmentSummary(data);
       const pagamentos = resumo.historico_parcelas_pagas.filter((item) => !args.mes || item.mes === args.mes);
