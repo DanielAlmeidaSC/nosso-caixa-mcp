@@ -95,6 +95,9 @@ function registerWriteTools(server,ctx){
   tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),id:z.string().min(1).max(40)
  },({tipo,id})=>mutate(owner,d=>{
   const list=arr(d,tipo),i=list.findIndex(x=>x.id===id);if(i<0)throw Error('Registro não encontrado.');
+  if(tipo==='people'&&arr(d,'incomes').some(x=>x.pid===id))throw Error('Não é possível excluir uma pessoa vinculada a rendas. Remova ou altere as rendas primeiro.');
+  if(tipo==='boxes'&&arr(d,'metas').some(x=>x.bid===id))throw Error('Não é possível excluir uma caixinha vinculada a metas. Altere as metas primeiro.');
+  if(tipo==='cartoes'&&arr(d,'card').some(x=>x.cid===id))throw Error('Não é possível excluir um cartão que possui faturas cadastradas. Remova as faturas primeiro.');
   const [old]=list.splice(i,1);if(tipo==='pays')payEffect(aptOf(d),old,1);if(tipo==='amorts')amortEffect(aptOf(d),old,1);
   return{acao:'excluido',tipo,id};
  }));
