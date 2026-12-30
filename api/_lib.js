@@ -54,6 +54,7 @@ async function init() {
         expires_at timestamptz not null,
         used_at timestamptz
       )`;
+      await sql`alter table mcp_oauth_codes add column if not exists scope text not null default 'finance:read'`;
       await sql`create table if not exists mcp_oauth_access_tokens (
         token_hash text primary key,
         user_id text not null,
