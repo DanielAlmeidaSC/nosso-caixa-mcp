@@ -12,15 +12,15 @@ const aptOf = d => { if(!d.apt||typeof d.apt!=='object') d.apt={parcela:0,divida
 
 async function mutate(ownerId, fn) {
   await init(); const sql=db();
-  const rows=await sql\`select dados,versao from estado where id=\${ownerId} limit 1\`;
+  const rows=await sql`select dados,versao from estado where id=${ownerId} limit 1`;
   const data=rows.length?obj(rows[0].dados):{};
   const result=fn(data), json=JSON.stringify(data);
   if(Buffer.byteLength(json)>2*1024*1024) throw Error('Os dados excedem o limite permitido.');
   if(!rows.length){
-    const r=await sql\`insert into estado(id,dados,versao) values(\${ownerId},\${json}::jsonb,1) on conflict(id) do nothing returning versao\`;
+    const r=await sql`insert into estado(id,dados,versao) values(${ownerId},${json}::jsonb,1) on conflict(id) do nothing returning versao`;
     if(!r.length) throw Error('Os dados mudaram em outra operação. Consulte novamente e tente de novo.');
   } else {
-    const r=await sql\`update estado set dados=\${json}::jsonb,versao=versao+1,atualizado_em=now() where id=\${ownerId} and versao=\${rows[0].versao} returning versao\`;
+    const r=await sql`update estado set dados=${json}::jsonb,versao=versao+1,atualizado_em=now() where id=${ownerId} and versao=${rows[0].versao} returning versao`;
     if(!r.length) throw Error('Os dados mudaram em outra operação. Consulte novamente e tente de novo.');
   }
   return result;
