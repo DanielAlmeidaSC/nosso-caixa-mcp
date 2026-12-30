@@ -114,6 +114,9 @@ function addTool(server, name, description, schema, ownerId, handler) {
     description,
     inputSchema: schema,
     annotations: { readOnlyHint: true },
+    // OpenAI lê o esquema no nível da ferramenta; _meta mantém compatibilidade
+    // com clientes MCP que ainda usam o espelho legado.
+    securitySchemes: [{ type: 'oauth2', scopes: ['finance:read'] }],
     _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['finance:read'] }] }
   }, async (args) => {
     if (!ownerId) {
