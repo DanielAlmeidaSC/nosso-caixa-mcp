@@ -26,7 +26,7 @@ async function mutate(ownerId, fn) {
   return result;
 }
 const schemaFields={
- people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name'],
+ people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name','closeDay','lastDay'],
  contas:['name','cat','val','day','rec','ym','paid'],metas:['name','target','ym','bid'],
  card:['cid','ym','val','lastDay','dueDate'],cardTx:['cid','date','desc','val'],pays:['ym','val','dec','abate'],amorts:['ym','val']
 };
@@ -49,7 +49,7 @@ function normalize(type,input,d,creating){
   if('paid'in o)o.paid=obj(o.paid);
   if('pid'in o&&!arr(d,'people').some(x=>x.id===o.pid))throw Error('Pessoa vinculada não encontrada.');
   if('cid'in o&&!arr(d,'cartoes').some(x=>x.id===o.cid))throw Error('Cartão não encontrado.');
-  if(type==='cartoes'&&o.closeDay===undefined&&creating)o.closeDay=25;
+  if(type==='cartoes'){if(o.closeDay!==undefined)o.closeDay=Math.max(1,Math.min(30,Math.trunc(num(o.closeDay,'dia de fechamento'))));if(o.lastDay!==undefined)o.lastDay=Boolean(o.lastDay);if(creating&&o.closeDay===undefined)o.closeDay=25;if(creating&&o.lastDay===undefined)o.lastDay=false;}
   if('bid'in o&&o.bid&&!arr(d,'boxes').some(x=>x.id===o.bid))throw Error('Caixinha vinculada não encontrada.');
   if(creating){
     const required={people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name'],contas:['name','val','day','ym'],metas:['name','target','ym'],card:['cid','ym','val'],cardTx:['cid','date','desc','val'],pays:['ym','val'],amorts:['ym','val']}[type]||[];
@@ -67,7 +67,7 @@ function normalize(type,input,d,creating){
 }
 function payEffect(a,p,dir){if(p.dec)a.restantes=Math.max(0,Number(a.restantes||0)+dir);if(p.abate)a.divida=Math.max(0,Number(a.divida||0)+dir*Number(p.val||0));}
 function amortEffect(a,p,dir){a.divida=Math.max(0,Number(a.divida||0)+dir*Number(p.val||0));a.amort=Math.max(0,Number(a.amort||0)-dir*Number(p.val||0));}
-function invoiceMonth(d,cid,date){const card=arr(d,'cartoes').find(c=>c.id===cid);if(!card)throw Error('Cartão não encontrado.');const close=Math.max(1,Math.min(31,Math.trunc(Number(card.closeDay)||25)));const [y,m,day]=date.split('-').map(Number);const base=new Date(Date.UTC(y,m-1+(day>close?2:1),1));return base.getUTCFullYear()+'-'+String(base.getUTCMonth()+1).padStart(2,'0');}
+function invoiceMonth(d,cid,date){const card=arr(d,'cartoes').find(c=>c.id===cid);if(!card)throw Error('Cartão não encontrado.');const [y,m,day]=date.split('-').map(Number);const last=new Date(Date.UTC(y,m,0)).getUTCDate();const close=card.lastDay||Number(card.closeDay)===31?last:Math.max(1,Math.min(last,Math.trunc(Number(card.closeDay)||25)));const base=new Date(Date.UTC(y,m-1+(day>close?2:1),1));return base.getUTCFullYear()+'-'+String(base.getUTCMonth()+1).padStart(2,'0');}
 function adjustInvoice(d,cid,ym,delta){const list=arr(d,'card');let f=list.find(x=>x.cid===cid&&x.ym===ym);if(!f){if(delta<=0)return;f={id:uid(),cid,ym,val:0};list.push(f);}f.val=Math.max(0,Number(f.val||0)+delta);}
 
 function registerWriteTools(server,ctx){
@@ -93,7 +93,7 @@ function registerWriteTools(server,ctx){
   return{acao:'criado',tipo,registro:row};
  }));
  tool('listar_cartoes','Lista os cartões cadastrados para o usuário autenticado. Sempre consulte esta ferramenta antes de registrar uma compra se o identificador do cartão não estiver disponível. Retorna o ID interno, nome e dia de fechamento de cada cartão.',{},
-  async()=>{await init();const rows=await db()`select dados from estado where id=${owner} limit 1`;const d=rows.length?obj(rows[0].dados):{};return{cartoes:arr(d,'cartoes').map(c=>({id:c.id,nome:c.name,dia_fechamento:Number(c.closeDay)||25}))};});
+  async()=>{await init();const rows=await db()`select dados from estado where id=${owner} limit 1`;const d=rows.length?obj(rows[0].dados):{};return{cartoes:arr(d,'cartoes').map(c=>({id:c.id,nome:c.name,dia_fechamento:c.lastDay||Number(c.closeDay)===31?'ultimo_dia_do_mes':Number(c.closeDay)||25,fechamento_ultimo_dia:Boolean(c.lastDay)||Number(c.closeDay)===31}))};});
  tool('registrar_transacao_cartao','Registra uma compra no cartão. Informe o nome do cartão exatamente como aparece em listar_cartoes (ou seu ID, se já conhecido), a data real da compra, descrição e valor. O servidor resolve o ID internamente, calcula o mês da fatura pelo fechamento e soma o valor automaticamente. Não invente nem solicite um ID quando o nome do cartão estiver disponível.',{
   cartao:z.string().min(1).max(100),data:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),descricao:z.string().min(1).max(160),valor:z.number().positive().max(1e12)
  },({cartao,data,descricao,valor})=>mutate(owner,d=>{
