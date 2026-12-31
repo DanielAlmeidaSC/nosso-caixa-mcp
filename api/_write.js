@@ -28,7 +28,7 @@ async function mutate(ownerId, fn) {
 const schemaFields={
  people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name'],
  contas:['name','cat','val','day','rec','ym','paid'],metas:['name','target','ym','bid'],
- card:['cid','ym','val'],pays:['ym','val','dec','abate'],amorts:['ym','val']
+ card:['cid','ym','val'],cardTx:['cid','date','desc','val'],pays:['ym','val','dec','abate'],amorts:['ym','val']
 };
 function normalize(type,input,d,creating){
   const allowed=schemaFields[type]; if(!allowed)throw Error('Tipo de registro não permitido.');
@@ -79,7 +79,7 @@ function registerWriteTools(server,ctx){
  });
 
  tool('criar_registro','Cria rendas, contas, faturas, cartões, pessoas, caixinhas, metas, pagamentos e amortizações no painel autenticado.',{
-  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),dados:z.record(z.unknown())
+  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','cardTx','pays','amorts']),dados:z.record(z.unknown())
  },({tipo,dados})=>mutate(owner,d=>{
   const row=normalize(tipo,obj(dados),d,true);row.id=uid();
   if(tipo==='card'){const list=arr(d,'card'),old=list.find(x=>x.cid===row.cid&&x.ym===row.ym);if(old){old.val=row.val;return{acao:'fatura_atualizada',registro:old};}list.push(row);}
