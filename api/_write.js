@@ -28,7 +28,7 @@ async function mutate(ownerId, fn) {
 const schemaFields={
  people:['name'],incomes:['pid','desc','val'],boxes:['name','goal','saved'],cartoes:['name'],
  contas:['name','cat','val','day','rec','ym','paid'],metas:['name','target','ym','bid'],
- card:['cid','ym','val'],cardTx:['cid','date','desc','val'],pays:['ym','val','dec','abate'],amorts:['ym','val']
+ card:['cid','ym','val','lastDay','dueDate'],cardTx:['cid','date','desc','val'],pays:['ym','val','dec','abate'],amorts:['ym','val']
 };
 function normalize(type,input,d,creating){
   const allowed=schemaFields[type]; if(!allowed)throw Error('Tipo de registro não permitido.');
@@ -39,6 +39,8 @@ function normalize(type,input,d,creating){
   if('day'in o)o.day=Math.max(1,Math.min(31,Math.trunc(num(o.day,'dia'))));
   if('closeDay'in o)o.closeDay=Math.max(1,Math.min(31,Math.trunc(num(o.closeDay,'dia de fechamento'))));
   if('date'in o){if(typeof o.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(o.date)||!Number.isFinite(Date.parse(o.date+'T12:00:00Z')))throw Error('Informe uma data válida no formato AAAA-MM-DD.');}
+  if('lastDay'in o)o.lastDay=Boolean(o.lastDay);
+  if('dueDate'in o&&o.dueDate!==''&&(typeof o.dueDate!=='string'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(o.dueDate)||!Number.isFinite(Date.parse(o.dueDate+'T12:00:00Z'))))throw Error('Informe uma data de vencimento válida no formato AAAA-MM-DD.');
   if('ym'in o)o.ym=month.parse(o.ym);
   if('rec'in o)o.rec=Boolean(o.rec);
   if('dec'in o)o.dec=Boolean(o.dec);
@@ -55,6 +57,7 @@ function normalize(type,input,d,creating){
     if(type==='incomes')o.desc=txt(o.desc,'a descrição');
     if(type==='contas'){o.day=Math.max(1,Math.min(31,Math.trunc(num(o.day||1,'dia'))));o.rec=Boolean(o.rec);o.paid={};}
     if(['card','pays','amorts','metas'].includes(type))o.ym=month.parse(o.ym);
+    if(type==='card'&&o.lastDay){const [y,m]=o.ym.split('-').map(Number);o.dueDate=o.ym+'-'+String(new Date(Date.UTC(y,m,0)).getUTCDate()).padStart(2,'0');}
     if(type==='cardTx'){o.date=String(o.date);o.ym=invoiceMonth(d,o.cid,o.date);}
     if(type==='pays'){o.dec=Boolean(o.dec);o.abate=Boolean(o.abate);}
     if(type==='boxes'){o.goal=num(o.goal,'meta');o.saved=num(o.saved,'guardado');}
