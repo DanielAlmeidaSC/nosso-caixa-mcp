@@ -1,6 +1,6 @@
 // POST /api/login   { usuario, senha }  -> cria a sessão (cookie HttpOnly)
 // DELETE /api/login                     -> encerra a sessão
-const { COOKIE, db, init, configOk, admin, igual, hashPassword, marcaAdmin, marcaUsuario, token } = require('./_lib');
+const { COOKIE, db, init, configOk, admin, igual, hashPassword, marcaAdmin, marcaUsuario, token, limiteLogin, liberarLogin } = require('./_lib');
 
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -21,14 +21,24 @@ module.exports = async (req, res) => {
   };
 
   try {
-    const a = admin();
-    if (usuario === a.usuario && igual(senha, a.senha)) return entrar('admin', marcaAdmin());
-
     await init();
-    const r = await db()`select id, senha_hash, senha_salt from usuarios where usuario = ${usuario} and ativo`;
+    if (!(await limiteLogin(req, usuario))) {
+      return res.status(429).json({ erro: 'Muitas tentativas. Aguarde 15 minutos.' });
+    }
+    const a = admin();
+    if (usuario === a.usuario && igual(senha, a.senha)) {
+      await liberarLogin(req, usuario);
+      return entrar('admin', marcaAdmin());
+    }
+
+    const r = await db()`select id, senha_hash, senha_salt, trocar_senha from usuarios where usuario = ${usuario} and ativo`;
     // calcula o hash mesmo sem usuário, para não revelar quais nomes existem
     const hash = hashPassword(senha, r.length ? r[0].senha_salt : 'sem-usuario');
-    if (r.length && igual(hash, r[0].senha_hash)) return entrar(r[0].id, marcaUsuario(r[0].senha_hash));
+    if (r.length && igual(hash, r[0].senha_hash)) {
+      if (r[0].trocar_senha) return res.status(403).json({ erro: 'Troque a senha temporária no painel do Nosso Caixa antes de conectar.' });
+      await liberarLogin(req, usuario);
+      return entrar(r[0].id, marcaUsuario(r[0].senha_hash));
+    }
 
     await new Promise((ok) => setTimeout(ok, 800)); // atrasa tentativas erradas
     res.status(401).json({ erro: 'Usuário ou senha incorretos.' });

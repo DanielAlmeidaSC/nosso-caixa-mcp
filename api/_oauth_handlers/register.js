@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { db, init } = require('../_lib');
+const { db, init, ip, dentroDoLimite } = require('../_lib');
 const { body } = require('../_oauth');
 
 module.exports = async (req, res) => {
@@ -23,6 +23,8 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'invalid_client_metadata' });
     }
     await init();
+    // limite folgado: clientes como o ChatGPT registram a partir de endereços compartilhados
+    if (!(await dentroDoLimite('oauth-registro:' + ip(req), 30, 3600))) return res.status(429).json({ error: 'temporarily_unavailable' });
     const clientId = crypto.randomUUID();
     const name = String(input.client_name || 'Cliente MCP').slice(0, 120);
     await db()`insert into mcp_oauth_clients(client_id, client_name, redirect_uris)

@@ -38,6 +38,12 @@ async function init() {
         ativo boolean not null default true,
         criado_em timestamptz not null default now()
       )`;
+      // mesmas colunas e tabelas do painel (os dois projetos compartilham o banco)
+      await sql`alter table usuarios add column if not exists aprovacao text not null default 'aprovado'`;
+      await sql`alter table usuarios add column if not exists trocar_senha boolean not null default false`;
+      await sql`alter table usuarios add column if not exists senha_expira timestamptz`;
+      await sql`create table if not exists limites (chave text primary key, total integer not null, inicio timestamptz not null default now())`;
+      await sql`create table if not exists sessoes_encerradas (sid text primary key, expira timestamptz not null)`;
       await sql`create table if not exists mcp_oauth_clients (
         client_id text primary key,
         client_name text not null,
@@ -73,6 +79,9 @@ async function init() {
         expires_at timestamptz not null,
         revoked_at timestamptz
       )`;
+      // identifica com qual senha do administrador o acesso foi concedido
+      await sql`alter table mcp_oauth_access_tokens add column if not exists admin_marca text`;
+      await sql`alter table mcp_oauth_refresh_tokens add column if not exists admin_marca text`;
     })().catch((e) => { _ready = null; throw e; });
   }
   return _ready;
@@ -94,7 +103,8 @@ function configOk(res) {
   if (!process.env.SESSION_SECRET) falta.push('SESSION_SECRET');
   if (!(process.env.DATABASE_URL || process.env.POSTGRES_URL)) falta.push('DATABASE_URL');
   if (falta.length) {
-    res.status(500).json({ erro: 'Variáveis de ambiente ausentes: ' + falta.join(', ') });
+    console.error('Variáveis de ambiente ausentes: ' + falta.join(', '));
+    res.status(500).json({ erro: 'Servidor não configurado. Consulte os logs.' });
     return false;
   }
   return true;
@@ -114,7 +124,8 @@ const marcaAdmin = () => sign('admin:' + admin().usuario + ':' + admin().senha);
 const marcaUsuario = (hash) => sign('usuario:' + hash);
 
 function token(id, marca) {
-  const corpo = Buffer.from(JSON.stringify({ id, marca, exp: Date.now() + 30 * 24 * 3600 * 1000 })).toString('base64url');
+  const sid = crypto.randomBytes(16).toString('hex');
+  const corpo = Buffer.from(JSON.stringify({ id, marca, sid, exp: Date.now() + 30 * 24 * 3600 * 1000 })).toString('base64url');
   return corpo + '.' + sign(corpo);
 }
 
@@ -123,28 +134,33 @@ function ler(tok) {
   const [corpo, sig] = tok.split('.');
   if (!corpo || !sig || !igual(sig, sign(corpo))) return null;
   const p = JSON.parse(Buffer.from(corpo, 'base64url').toString());
-  return Date.now() < p.exp ? p : null;
+  return p.sid && Date.now() < p.exp ? p : null;
 }
 
-// Valida e grava um usuário padrão (usado pelo cadastro público e pelo administrador)
-async function criarUsuario(body) {
-  const nome = String((body && body.nome) || '').trim();
-  const usuario = String((body && body.usuario) || '').trim().toLowerCase();
-  const senha = String((body && body.senha) || '');
-  if (nome.length < 2 || nome.length > 80) return { status: 400, erro: 'Informe um nome entre 2 e 80 caracteres.' };
-  if (!/^[a-z0-9._-]{3,40}$/.test(usuario)) return { status: 400, erro: 'Usuário deve ter 3 a 40 caracteres: letras, números, ponto, _ ou -.' };
-  if (senha.length < 8 || senha.length > 128) return { status: 400, erro: 'A senha deve ter entre 8 e 128 caracteres.' };
-  // mesma mensagem de nome repetido, para não revelar qual é o usuário do administrador
-  const repetido = { status: 409, erro: 'Este nome de usuário já está cadastrado.' };
-  if (usuario === admin().usuario) return repetido;
+const ip = (req) => String(req.headers['x-real-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0] || 'desconhecido').trim();
 
+async function dentroDoLimite(chave, max, segundos) {
   await init();
-  const salt = crypto.randomBytes(16).toString('hex'), hash = hashPassword(senha, salt);
-  const r = await db()`insert into usuarios(id, nome, usuario, senha_hash, senha_salt, perfil)
-    values(${crypto.randomUUID()}, ${nome}, ${usuario}, ${hash}, ${salt}, 'usuario')
-    on conflict (usuario) do nothing returning id, nome, usuario, perfil, ativo, criado_em`;
-  if (!r.length) return repetido;
-  return { status: 201, usuario: r[0], marca: marcaUsuario(hash) };
+  const r = await db()`insert into limites (chave, total) values (${chave}, 1)
+    on conflict (chave) do update set
+      total = case when limites.inicio < now() - make_interval(secs => ${segundos}) then 1 else limites.total + 1 end,
+      inicio = case when limites.inicio < now() - make_interval(secs => ${segundos}) then now() else limites.inicio end
+    returning total`;
+  return r[0].total <= max;
+}
+const zerarLimite = (chave) => db()`delete from limites where chave = ${chave}`;
+
+// Mesmas chaves do painel, para as tentativas nos dois somarem
+async function limiteLogin(req, usuario) {
+  const u = usuario.slice(0, 40), origem = 'login:' + ip(req);
+  return (await dentroDoLimite(origem, 50, 900))
+    && (await dentroDoLimite(origem + ':' + u, 10, 900))
+    && (await dentroDoLimite('login-u:' + u, 30, 900));
+}
+async function liberarLogin(req, usuario) {
+  const u = usuario.slice(0, 40);
+  await zerarLimite('login:' + ip(req) + ':' + u);
+  await zerarLimite('login-u:' + u);
 }
 
 // Devolve o usuário logado, ou responde o erro e devolve null.
@@ -154,12 +170,15 @@ async function auth(req, res) {
   const c = (req.headers.cookie || '').split(';').map((s) => s.trim()).find((s) => s.startsWith(COOKIE + '='));
   const p = ler(c && c.slice(COOKIE.length + 1));
   if (p) {
-    if (p.id === 'admin') {
+    await init();
+    const fora = await db()`select 1 from sessoes_encerradas where sid = ${p.sid}`;
+    if (fora.length) {
+      // sessão encerrada
+    } else if (p.id === 'admin') {
       const u = admin().usuario;
       if (p.marca === marcaAdmin()) return { id: 'admin', nome: u, usuario: u, perfil: 'admin' };
     } else {
-      await init();
-      const r = await db()`select id, nome, usuario, perfil, senha_hash from usuarios where id = ${p.id} and ativo`;
+      const r = await db()`select id, nome, usuario, perfil, senha_hash from usuarios where id = ${p.id} and ativo and not trocar_senha`;
       if (r.length && p.marca === marcaUsuario(r[0].senha_hash)) {
         const { senha_hash, ...user } = r[0];
         return user;
@@ -170,4 +189,4 @@ async function auth(req, res) {
   return null;
 }
 
-module.exports = { COOKIE, db, init, configOk, admin, igual, hashPassword, marcaAdmin, marcaUsuario, token, criarUsuario, auth };
+module.exports = { COOKIE, db, init, configOk, admin, igual, hashPassword, marcaAdmin, marcaUsuario, token, auth, ip, dentroDoLimite, limiteLogin, liberarLogin };

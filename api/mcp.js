@@ -2,7 +2,7 @@
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { z } = require('zod');
-const { db, init } = require('./_lib');
+const { db, init, marcaAdmin } = require('./_lib');
 const { hash, resourceUri } = require('./_oauth');
 const { registerWriteTools } = require('./_write');
 
@@ -21,7 +21,7 @@ async function authorized(req) {
     left join usuarios u on u.id=t.user_id
     where t.token_hash=${hash(supplied)} and t.resource=${resourceUri()}
       and t.scope like '%finance:read%' and t.revoked_at is null and t.expires_at > now()
-      and (t.user_id='admin' or (u.id is not null and u.ativo=true))
+      and ((t.user_id='admin' and t.admin_marca=${marcaAdmin()}) or (u.id is not null and u.ativo=true and not u.trocar_senha))
     limit 1`;
   if (!rows.length) return null;
   return { ownerId: rows[0].user_id === 'admin' ? 'casal' : 'u:' + rows[0].user_id, scopes: String(rows[0].scope || '').split(/\s+/).filter(Boolean) };

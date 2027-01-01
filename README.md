@@ -84,6 +84,10 @@ Exemplos:
 
 ## Privacidade e segurança
 
+- Login com limite de tentativas compartilhado com o painel.
+- Contas com senha temporária precisam trocá-la no painel antes de conectar.
+- Ao trocar `ADMIN_PASSWORD` (nos dois projetos da Vercel), os acessos do administrador precisam ser autorizados de novo.
+
 - Comunicação protegida por HTTPS em produção.
 - Autenticação OAuth 2.1 com Authorization Code e PKCE S256.
 - Escopos OAuth: `finance:read` e `finance:write`, apresentados no consentimento antes da autorização.

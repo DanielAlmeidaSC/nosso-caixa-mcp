@@ -82,7 +82,7 @@ function registerWriteTools(server,ctx){
  });
 
  tool('criar_registro','Cria rendas, contas, faturas, cartões, pessoas, caixinhas, metas, pagamentos e amortizações no painel autenticado.',{
-  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','cardTx','pays','amorts']),dados:z.record(z.unknown())
+  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','cardTx','pays','amorts']),dados:z.record(z.string(), z.unknown())
  },({tipo,dados})=>mutate(owner,d=>{
   const row=normalize(tipo,obj(dados),d,true);row.id=uid();
   if(tipo==='card'){const list=arr(d,'card'),old=list.find(x=>x.cid===row.cid&&x.ym===row.ym);if(old){old.val=row.val;return{acao:'fatura_atualizada',registro:old};}list.push(row);}
@@ -140,7 +140,7 @@ function registerWriteTools(server,ctx){
  }));
  
  tool('atualizar_registro','Edita um registro existente por tipo e ID. Pagamentos e amortizações ajustam o financiamento automaticamente.',{
-  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),id:z.string().min(1).max(40),dados:z.record(z.unknown())
+  tipo:z.enum(['people','incomes','boxes','cartoes','contas','metas','card','pays','amorts']),id:z.string().min(1).max(40),dados:z.record(z.string(), z.unknown())
  },({tipo,id,dados})=>mutate(owner,d=>{
   const list=arr(d,tipo),i=list.findIndex(x=>x.id===id);if(i<0)throw Error('Registro não encontrado.');
   const old={...list[i]},next={...old,...normalize(tipo,obj(dados),d,false),id:old.id};
@@ -169,7 +169,7 @@ function registerWriteTools(server,ctx){
  tool('gerenciar_painel','Cria, edita e remove seções e blocos no painel pessoal. Tipos de bloco: tabela, grafico, kpi, check e nota. Sem section_id, atua na página inicial.',{
   acao:z.enum(['criar_secao','editar_secao','excluir_secao','criar_bloco','editar_bloco','excluir_bloco']),
   section_id:z.string().optional(),block_id:z.string().optional(),nome:z.string().optional(),icone:z.string().optional(),
-  tipo_bloco:z.enum(['tabela','grafico','kpi','check','nota']).optional(),titulo:z.string().optional(),propriedades:z.record(z.unknown()).optional()
+  tipo_bloco:z.enum(['tabela','grafico','kpi','check','nota']).optional(),titulo:z.string().optional(),propriedades:z.record(z.string(), z.unknown()).optional()
  },a=>mutate(owner,d=>{
   if(!d.cfg||typeof d.cfg!=='object')d.cfg={};if(!Array.isArray(d.cfg.secs))d.cfg.secs=[];if(!Array.isArray(d.cfg.homeWs))d.cfg.homeWs=[];
   const secs=d.cfg.secs;
